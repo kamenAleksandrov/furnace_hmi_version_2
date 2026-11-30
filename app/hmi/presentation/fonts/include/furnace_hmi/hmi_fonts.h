@@ -37,6 +37,34 @@ LV_FONT_DECLARE(furnace_hmi_font_semibold_24)
 LV_FONT_DECLARE(furnace_hmi_font_semibold_26)
 LV_FONT_DECLARE(furnace_hmi_font_semibold_48)
 
+/* Tektur HMI, static instances of Tektur (SIL Open Font License 1.1, see
+ * fonts/OFL-Tektur.txt) for Cyrillic U+0400-045F: the LVGL fallback of the
+ * Tomorrow HMI font of the same role and size, cap height matched. */
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_12)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_13)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_14)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_15)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_16)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_18)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_19)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_20)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_22)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_23)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_24)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_36)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_12)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_13)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_14)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_15)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_16)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_18)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_19)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_20)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_22)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_24)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_26)
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_48)
+
 #ifdef __cplusplus
 }
 #endif

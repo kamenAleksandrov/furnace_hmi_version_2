@@ -16,8 +16,17 @@ Usage:
     python tools/build_fonts.py --import-tomorrow DIR  # refresh sources from
         # a folder with Tomorrow-Medium.ttf, Tomorrow-SemiBold.ttf and OFL.txt
         # (github.com/google/fonts/tree/main/ofl/tomorrow)
+    python tools/build_fonts.py --import-tektur DIR   # refresh the Cyrillic
+        # instances from a folder with "Tektur[wdth,wght].ttf" and OFL-Tektur.txt
+        # (github.com/google/fonts/tree/main/ofl/tektur)
     python tools/build_fonts.py                               # regenerate
     python tools/build_fonts.py --check                       # exit 1 if stale
+
+Cyrillic (WI-H10): Tomorrow has no Cyrillic, so every Tomorrow HMI font names a
+Tektur HMI font as its LVGL fallback (static instances of the variable Tektur,
+SIL OFL 1.1, subset to U+0400-045F) generated at the size whose cap height
+equals Tomorrow's; the web demo declares the same faces under the family
+"Tomorrow HMI" with a unicode-range and size-adjust, so both fall back alike.
 
 Needs fontTools and brotli (Python) and Node's npx for lv_font_conv. Builds do
 not: the generated files are committed.
@@ -51,6 +60,19 @@ LV_FONT_CONV = "lv_font_conv@1.5.2"
 RANGES = "0x20-0x7E,0xB0,0xB7,0xD7,0x2013,0x2014,0x2026,0x2039,0x203A"
 UNICODES = [*range(0x20, 0x7F), 0xB0, 0xB7, 0xD7, 0x2013, 0x2014, 0x2026, 0x2039, 0x203A]
 FAMILY = "Tomorrow HMI"
+
+# Cyrillic fallback (WI-H10, owner decision 2026-11-30): Tektur, static instances
+# at wght 500 / 600 (wdth 100) pairing with Tomorrow Medium / SemiBold.
+TEKTUR_FAMILY = "Tektur HMI"
+TEKTUR_UPSTREAM = "Tektur[wdth,wght].ttf"
+TEKTUR_LICENCE = "OFL-Tektur.txt"
+TEKTUR_WEIGHTS = {"regular": ("TekturHMI-Medium.ttf", 500, "Medium"),
+                  "semibold": ("TekturHMI-SemiBold.ttf", 600, "SemiBold")}
+CYRILLIC_FIRST, CYRILLIC_LAST = 0x0400, 0x045F
+CYRILLIC_RANGES = f"0x{CYRILLIC_FIRST:X}-0x{CYRILLIC_LAST:X}"
+CYRILLIC_UNICODES = list(range(CYRILLIC_FIRST, CYRILLIC_LAST + 1))
+# Every character the HMI can draw (Latin face plus the Cyrillic fallback).
+GLYPHS = [*UNICODES, *CYRILLIC_UNICODES]
 
 # Roles, not upstream weights: the body text ("regular", CSS 400/500) uses
 # Tomorrow Medium, because LVGL's unhinted 4 bpp rendering draws Tomorrow
@@ -105,12 +127,29 @@ def tabular_digits(font) -> None:
                 table.cmap[code] = renamed[name]
 
 
-def rename_family(font, style: str) -> None:
+def tektur_name(weight: str, size: int) -> str:
+    """The Cyrillic fallback of furnace_hmi_font_<weight>_<size>."""
+    return f"furnace_hmi_font_tektur_{weight}_{size}"
+
+
+def tektur_pixel_size(weight: str, size: int) -> int:
+    """Tektur size whose cap height equals Tomorrow HMI's at `size`:
+    size x (Tomorrow sCapHeight / Tektur sCapHeight), both per unitsPerEm."""
+    from fontTools.ttLib import TTFont
+
+    tomorrow = TTFont(SOURCE_DIR / WEIGHTS[weight][0])
+    tektur = TTFont(SOURCE_DIR / TEKTUR_WEIGHTS[weight][0])
+    factor = (tomorrow["OS/2"].sCapHeight / tomorrow["head"].unitsPerEm) / (
+        tektur["OS/2"].sCapHeight / tektur["head"].unitsPerEm)
+    return round(size * factor)
+
+
+def rename_family(font, style: str, family: str = FAMILY) -> None:
     """Mark the modified version with its own family name (OFL 1.1 permits
-    keeping "Tomorrow"; the upstream release reserves no font name)."""
-    names = {1: FAMILY, 2: style, 3: f"{FAMILY} {style}; modified by tools/build_fonts.py",
-             4: f"{FAMILY} {style}", 6: f"{FAMILY.replace(' ', '')}-{style.replace(' ', '')}",
-             16: FAMILY, 17: style}
+    keeping the upstream name; the upstream releases reserve no font name)."""
+    names = {1: family, 2: style, 3: f"{family} {style}; modified by tools/build_fonts.py",
+             4: f"{family} {style}", 6: f"{family.replace(' ', '')}-{style.replace(' ', '')}",
+             16: family, 17: style}
     table = font["name"]
     for name_id in (1, 2, 3, 4, 6, 16, 17):
         table.removeNames(nameID=name_id)
@@ -140,6 +179,32 @@ def import_tomorrow(folder: Path) -> None:
         print(f"imported {file_name}")
 
 
+def import_tektur(folder: Path) -> None:
+    """Static Cyrillic instances of the variable Tektur: lv_font_conv cannot use
+    variable fonts, so pin wght (500 / 600) and wdth 100, subset to U+0400-045F
+    and rename the family (upstream declares no Reserved Font Name)."""
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib import instancer
+
+    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    (FONT_DIR / TEKTUR_LICENCE).write_bytes(
+        (folder / TEKTUR_LICENCE).read_bytes().replace(b"\r\n", b"\n"))
+    for file_name, wght, style in TEKTUR_WEIGHTS.values():
+        font = instancer.instantiateVariableFont(
+            TTFont(folder / TEKTUR_UPSTREAM), {"wght": wght, "wdth": 100})
+        options = subset.Options()
+        options.layout_features = ["kern"]
+        options.name_IDs = ["*"]
+        options.notdef_outline = True
+        subsetter = subset.Subsetter(options)
+        subsetter.populate(unicodes=CYRILLIC_UNICODES)
+        subsetter.subset(font)
+        rename_family(font, style, TEKTUR_FAMILY)
+        font.save(SOURCE_DIR / file_name)
+        print(f"imported {file_name}")
+
+
 def npx() -> str:
     command = shutil.which("npx") or shutil.which("npx.cmd")
     if command is None:
@@ -147,13 +212,12 @@ def npx() -> str:
     return command
 
 
-def lvgl_font(weight: str, size: int, destination: Path) -> None:
-    file_name, _ = WEIGHTS[weight]
-    name = font_name(weight, size)
+def lvgl_font(file_name: str, name: str, pixels: int, ranges: str, destination: Path,
+              fallback: str | None = None) -> None:
     subprocess.run(
         [npx(), "--yes", LV_FONT_CONV, "--no-compress", "--no-prefilter", "--bpp", "4",
-         "--size", str(size), "--format", "lvgl", "--lv-include", "lvgl.h",
-         "--font", file_name, "-r", RANGES,
+         "--size", str(pixels), "--format", "lvgl", "--lv-include", "lvgl.h",
+         "--font", file_name, "-r", ranges,
          "-o", str(destination / f"{name}.c")],
         cwd=SOURCE_DIR, check=True, stdout=subprocess.DEVNULL,
     )
@@ -162,7 +226,19 @@ def lvgl_font(weight: str, size: int, destination: Path) -> None:
     # The Opts header also echoes the scratch output path; keep the file name only.
     path = destination / f"{name}.c"
     text = path.read_bytes().replace(b"\r\n", b"\n")
-    path.write_bytes(text.replace(str(path).encode("utf-8"), path.name.encode("utf-8")))
+    text = text.replace(str(path).encode("utf-8"), path.name.encode("utf-8"))
+    if fallback is not None:
+        # lv_font_conv has no fallback option: name the Cyrillic font here.
+        anchor = b"\n    .dsc = &font_dsc"
+        if text.count(anchor) != 1:
+            raise SystemExit(f"{name}: cannot place the fallback font")
+        text = text.replace(
+            anchor, f"\n    .fallback = &{fallback},{anchor.decode()}".encode("utf-8"))
+        marker = b"/*-----------------\n *  PUBLIC FONT"
+        if text.count(marker) != 1:
+            raise SystemExit(f"{name}: cannot declare the fallback font")
+        text = text.replace(marker, f"LV_FONT_DECLARE({fallback})\n\n".encode("utf-8") + marker)
+    path.write_bytes(text)
 
 
 def header_text() -> str:
@@ -184,6 +260,14 @@ def header_text() -> str:
     ]
     for weight, sizes in FACES.items():
         lines += [f"LV_FONT_DECLARE({font_name(weight, size)})" for size in sizes]
+    lines += [
+        "",
+        "/* Tektur HMI, static instances of Tektur (SIL Open Font License 1.1, see",
+        " * fonts/OFL-Tektur.txt) for Cyrillic U+0400-045F: the LVGL fallback of the",
+        " * Tomorrow HMI font of the same role and size, cap height matched. */",
+    ]
+    for weight, sizes in FACES.items():
+        lines += [f"LV_FONT_DECLARE({tektur_name(weight, size)})" for size in sizes]
     lines += ["", "#ifdef __cplusplus", "}", "#endif", "", "#endif /* FURNACE_HMI_HMI_FONTS_H */", ""]
     return "\n".join(lines)
 
@@ -192,17 +276,29 @@ def web_block() -> str:
     from fontTools.ttLib import TTFont
 
     rules = [WEB_BEGIN]
-    for file_name, css_weight in WEIGHTS.values():
+    def woff2(file_name: str) -> str:
         # Keep the source timestamp so the embedded font is reproducible.
         font = TTFont(SOURCE_DIR / file_name, recalcTimestamp=False)
         font.flavor = "woff2"
         buffer = io.BytesIO()
         font.save(buffer)
-        data = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    for file_name, css_weight in WEIGHTS.values():
         rules.append(
             f"@font-face{{font-family:'{FAMILY}';font-style:normal;"
             f"font-weight:{css_weight};font-display:block;"
-            f"src:url(data:font/woff2;base64,{data}) format('woff2')}}"
+            f"src:url(data:font/woff2;base64,{woff2(file_name)}) format('woff2')}}"
+        )
+    # Cyrillic fallback under the same family, declared after Tomorrow so it
+    # wins in its range; size-adjust matches the cap height as the LVGL sizes do.
+    for weight, (file_name, _, _) in TEKTUR_WEIGHTS.items():
+        adjust = 100.0 * tektur_pixel_size(weight, 1000) / 1000
+        rules.append(
+            f"@font-face{{font-family:'{FAMILY}';font-style:normal;"
+            f"font-weight:{WEIGHTS[weight][1]};font-display:block;"
+            f"unicode-range:U+{CYRILLIC_FIRST:04X}-{CYRILLIC_LAST:04X};size-adjust:{adjust:.2f}%;"
+            f"src:url(data:font/woff2;base64,{woff2(file_name)}) format('woff2')}}"
         )
     rules.append(WEB_END)
     return "\n".join(rules)
@@ -223,7 +319,11 @@ def generate(into: Path) -> dict[Path, bytes]:
     generated.mkdir(parents=True)
     for weight, sizes in FACES.items():
         for size in sizes:
-            lvgl_font(weight, size, generated)
+            fallback = tektur_name(weight, size)
+            lvgl_font(WEIGHTS[weight][0], font_name(weight, size), size, RANGES, generated,
+                      fallback)
+            lvgl_font(TEKTUR_WEIGHTS[weight][0], fallback, tektur_pixel_size(weight, size),
+                      CYRILLIC_RANGES, generated)
     for path in sorted(generated.glob("*.c")):
         outputs[GENERATED_DIR / path.name] = path.read_bytes()
     outputs[HEADER] = header_text().encode("utf-8")
@@ -240,10 +340,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--import-tomorrow", type=Path, metavar="DIR",
                         help="make the HMI cut of Tomorrow from an upstream folder into fonts/source")
+    parser.add_argument("--import-tektur", type=Path, metavar="DIR",
+                        help="make the Cyrillic Tektur HMI instances from an upstream folder into fonts/source")
     parser.add_argument("--check", action="store_true", help="fail when generated files are stale")
     arguments = parser.parse_args()
     if arguments.import_tomorrow is not None:
         import_tomorrow(arguments.import_tomorrow)
+    if arguments.import_tektur is not None:
+        import_tektur(arguments.import_tektur)
     with tempfile.TemporaryDirectory() as scratch:
         outputs = generate(Path(scratch))
     expected_c = {path for path in outputs if path.parent == GENERATED_DIR}
