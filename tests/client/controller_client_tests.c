@@ -357,6 +357,9 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     s->run_status.manual_rate = 25;
     s->run_status.manual_remaining_s = 3000U;
     s->run_status.decision_remaining_s = 95U;
+    s->run_status.assistance_remaining_s = 240U; /* wire 0.17, WI-E15 */
+    s->run_status.covered_repeats = 6U;          /* wire 0.17, WI-F03 */
+    s->run_status.previous_run.covered_repeats = 4U;
     s->fault_status.resume_allowed = true;
     s->fault_status.continuable_ids = 0x400U;
     s->fault_status.unacknowledged_count = 1U;
@@ -397,6 +400,9 @@ static void send_fault_list(uint32_t request_id, uint32_t status_sequence, uint8
         l->entries[i].category = 1U; /* QUALITY */
         l->entries[i].continuable = true;
         l->entries[i].continued = (i == 0U);
+        l->entries[i].covered = (i == 0U); /* wire 0.17, WI-F03 */
+        l->entries[i].covered_repeats = 3U + i;
+        l->entries[i].cover_exhaustions = 1U;
     }
     send_out();
 }
@@ -499,7 +505,7 @@ static void handshake_to_current(void)
     EXPECT(o->identity_known && o->session_id[0] == SESSION_A && o->session_id[15] == SESSION_A,
            "controller session");
     EXPECT(o->firmware_id == 1U && o->boot_count == 7U, "firmware and boot count");
-    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 16U, "version 0.16");
+    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 17U, "version 0.17");
     EXPECT(o->capabilities_valid && strcmp(o->model_id, "FX-SIM-A") == 0, "model");
     EXPECT(o->status_interval_ms == 200U && o->heartbeat_interval_ms == 500U &&
                o->link_silence_ms == 3000U,
@@ -535,6 +541,11 @@ static void handshake_to_current(void)
            "fault entry: recovery, category, continuation");
     EXPECT(o->decision_remaining_s == 95U && o->resume_allowed && o->continuable_ids == 0x400U,
            "decision and resume fields");
+    EXPECT(o->assistance_remaining_s == 240U, "assistance time left (wire 0.17)");
+    EXPECT(o->covered_repeats == 6U && o->previous_covered_repeats == 4U,
+           "covered repeats of the run and of the previous session (wire 0.17)");
+    EXPECT(o->faults[0].covered && o->faults[0].covered_repeats == 3U && o->faults[0].cover_exhaustions == 1U,
+           "fault entry: cover counts (wire 0.17)");
     EXPECT(o->run_event_sequence == 5U && o->fault_event_sequence == 3U, "event sequences");
     EXPECT(sent_since(0U, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 0U,
            "no request: the controller sent the snapshot");

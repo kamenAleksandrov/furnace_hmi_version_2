@@ -3,6 +3,7 @@
 /* The controller observation as the operator screens' status model (Phase 21 M21-2b). */
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <furnace_hmi/controller_dashboard.h>
@@ -48,6 +49,12 @@ static furnace_hmi_i32_value_t i32_value(int32_t value, furnace_hmi_value_proven
                                          furnace_hmi_value_validity_t validity)
 {
     return (furnace_hmi_i32_value_t){.value = value, .provenance = provenance, .validity = validity};
+}
+
+/* A controller count or duration as the model's signed value, saturating. */
+static int32_t clamp_seconds(uint32_t value)
+{
+    return (value > (uint32_t)INT32_MAX) ? INT32_MAX : (int32_t)value;
 }
 
 static furnace_hmi_bool_value_t bool_value(bool value, furnace_hmi_value_validity_t validity)
@@ -205,7 +212,8 @@ static void map_faults(const furnace_hmi_controller_observation_t *o, furnace_hm
         s->faults[i] = (furnace_hmi_fault_entry_t){
             .fault_id = f->fault_id, .source = f->source, .active = f->condition_active,
             .latched = f->latched, .acknowledged = f->acknowledged, .continuable = f->continuable,
-            .recovery = recovery_of(f->recovery)};
+            .recovery = recovery_of(f->recovery), .covered = f->covered,
+            .covered_repeats = f->covered_repeats, .cover_exhaustions = f->cover_exhaustions};
     }
 }
 
@@ -356,6 +364,15 @@ void furnace_hmi_controller_dashboard_state(const furnace_hmi_controller_observa
         s->decision_remaining_seconds = i32_value((int32_t)o->decision_remaining_s,
                                                   FURNACE_HMI_VALUE_PROVENANCE_MEASURED, validity);
         s->decision_fault_id = lowest_fault(o->continuable_ids);
+    }
+    /* WI-E15: the controller counts only during a measurement-loss pause; 0 is none. */
+    if (s->run_state == FURNACE_HMI_RUN_STATE_PAUSED && o->assistance_remaining_s != 0U) {
+        s->assistance_remaining_seconds = i32_value(clamp_seconds(o->assistance_remaining_s),
+                                                    FURNACE_HMI_VALUE_PROVENANCE_MEASURED, validity);
+    }
+    if (s->mode != FURNACE_HMI_MACHINE_MODE_IDLE) {
+        s->covered_repeats =
+            i32_value(clamp_seconds(o->covered_repeats), FURNACE_HMI_VALUE_PROVENANCE_MEASURED, validity);
     }
     s->navigation_permitted = (furnace_hmi_bool_value_t){
         .value = o->navigation_permitted, .provenance = FURNACE_HMI_VALUE_PROVENANCE_CONFIGURED,

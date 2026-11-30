@@ -420,7 +420,9 @@ static void fault_entries(void)
         o.faults[i] = (furnace_hmi_controller_fault_t){
             .fault_id = (uint8_t)(i + 1U), .source = 2U, .fault_class = 3U,
             .condition_active = (i == 0U), .latched = (i == 1U), .acknowledged = (i == 2U),
-            .recovery = recoveries[i], .continuable = (i == 3U)};
+            .recovery = recoveries[i], .continuable = (i == 3U),
+            .covered = (i == 3U), .covered_repeats = (i == 3U) ? 4U : 0U,
+            .cover_exhaustions = (i == 3U) ? 1U : 0U};
     }
     map();
     EXPECT(s.faults_known && s.fault_count == o.fault_count && s.fault_total == o.fault_count,
@@ -433,6 +435,9 @@ static void fault_entries(void)
     EXPECT(s.faults[0].active && !s.faults[1].active && s.faults[1].latched &&
                s.faults[2].acknowledged && s.faults[3].continuable && !s.faults[0].continuable,
            "flags");
+    EXPECT(s.faults[3].covered && s.faults[3].covered_repeats == 4U && s.faults[3].cover_exhaustions == 1U &&
+               !s.faults[0].covered && s.faults[0].covered_repeats == 0U,
+           "cover counts as received (wire 0.17, WI-F03)");
 
     o.fault_count = FURNACE_HMI_CONTROLLER_MAX_FAULTS;
     map();
@@ -468,6 +473,42 @@ static void decision(void)
     EXPECT(!s.awaiting_decision && s.decision_fault_id == 0U &&
                s.decision_remaining_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE,
            "no decision while running");
+}
+
+/*
+ * WI-E15 (owner 2026-11-30): the assistance time left of a measurement-loss
+ * pause, and the session's covered repeats (wire 0.17).
+ */
+static void assistance_and_cover(void)
+{
+    current("a measurement-loss pause");
+    o.session_kind = SESSION_PROGRAM;
+    o.run_state = RUN_PAUSED;
+    o.execution_active = true;
+    o.assistance_remaining_s = 250U;
+    o.covered_repeats = 3U;
+    map();
+    EXPECT(s.assistance_remaining_seconds.value == 250 &&
+               s.assistance_remaining_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT,
+           "time left while it counts");
+    EXPECT(s.covered_repeats.value == 3 && s.covered_repeats.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT,
+           "covered repeats of the session");
+
+    o.assistance_remaining_s = 0U;
+    map();
+    EXPECT(s.assistance_remaining_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE,
+           "nothing counts: no countdown");
+
+    o.assistance_remaining_s = 250U;
+    o.run_state = RUN_RUNNING;
+    map();
+    EXPECT(s.assistance_remaining_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE,
+           "only a paused run counts down");
+
+    o.run_state = RUN_IDLE;
+    o.session_kind = 0U;
+    map();
+    EXPECT(s.covered_repeats.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE, "no session, no count");
 }
 
 /* HMI-FAULT-CATEGORY: the screens' alert kinds from the controller's inhibiting faults. */
@@ -602,6 +643,7 @@ int controller_dashboard_tests_run(void)
     command_feedback();
     fault_entries();
     decision();
+    assistance_and_cover();
     fault_kinds();
     library_and_start();
     return failures;

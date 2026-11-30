@@ -319,6 +319,9 @@ static void io_fault_entry(struct wire_io *io, struct furnace_wire_fault_entry *
 	io_bool(io, &m->continued);
 	io_u32(io, &m->first_boot);
 	io_u32(io, &m->last_boot);
+	io_bool(io, &m->covered);
+	io_u32(io, &m->covered_repeats);
+	io_u32(io, &m->cover_exhaustions);
 }
 
 static void io_library_entry(struct wire_io *io, struct furnace_wire_library_entry *m)
@@ -396,6 +399,7 @@ static void io_previous_run(struct wire_io *io, struct furnace_wire_previous_run
 	io_u8(io, &m->cooling);
 	io_u8(io, &m->cooling_ended_by);
 	io_u32(io, &m->cooling_s);
+	io_u32(io, &m->covered_repeats);
 }
 
 static void io_run_status(struct wire_io *io, struct furnace_wire_run_status *m)
@@ -423,6 +427,7 @@ static void io_run_status(struct wire_io *io, struct furnace_wire_run_status *m)
 	io_u32(io, &m->blocking_conditions);
 	io_u32(io, &m->decision_reasons);
 	io_u32(io, &m->decision_remaining_s);
+	io_u32(io, &m->assistance_remaining_s);
 	io_u32(io, &m->run_elapsed_s);
 	io_u32(io, &m->paused_s);
 	io_u32(io, &m->run_nominal_s);
@@ -442,6 +447,7 @@ static void io_run_status(struct wire_io *io, struct furnace_wire_run_status *m)
 	io_u8(io, &m->outcome);
 	io_u8(io, &m->curing_acceptance);
 	io_previous_run(io, &m->previous_run);
+	io_u32(io, &m->covered_repeats);
 }
 
 static void io_ramp_progress(struct wire_io *io, struct furnace_wire_ramp_progress *m)

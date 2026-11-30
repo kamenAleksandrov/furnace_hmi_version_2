@@ -238,6 +238,10 @@ typedef struct {
     bool acknowledged;
     bool continuable;
     furnace_hmi_fault_recovery_t recovery;
+    /** WI-F03 (wire 0.17): covered by a Continue for this run, its repeats, its used-up budgets. */
+    bool covered;
+    uint32_t covered_repeats;
+    uint32_t cover_exhaustions;
 } furnace_hmi_fault_entry_t;
 
 typedef struct {
@@ -336,6 +340,13 @@ typedef struct {
     /** Awaiting a decision: the time left, and the fault it is about (0 unknown). */
     furnace_hmi_i32_value_t decision_remaining_seconds;
     uint8_t decision_fault_id;
+    /**
+     * WI-E15 (wire 0.17): a paused run's measurement-loss assistance time left
+     * before it ends latched; unavailable when none counts.
+     */
+    furnace_hmi_i32_value_t assistance_remaining_seconds;
+    /** WI-F03 (wire 0.17): the session's repeats released by a Continue's cover. */
+    furnace_hmi_i32_value_t covered_repeats;
 
     /** The controller's proposal for this display's latest program Start (M21-7b). */
     furnace_hmi_start_proposal_view_t start_proposal;
