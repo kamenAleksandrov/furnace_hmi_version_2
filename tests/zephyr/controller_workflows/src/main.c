@@ -665,11 +665,12 @@ ZTEST(controller_workflows, test_d_protective_trip)
 
 static furnace_hmi_controller_health_t health;
 static furnace_hmi_controller_history_t history;
+static furnace_hmi_controller_recording_t recording;
 static uint32_t diagnostics_seen;
 
 static void take_diagnostics(void)
 {
-    (void)furnace_hmi_controller_link_take_diagnostics(&health, &history, &diagnostics_seen);
+    (void)furnace_hmi_controller_link_take_diagnostics(&health, &history, &recording, &diagnostics_seen);
 }
 
 static bool health_reported(void)
@@ -830,4 +831,49 @@ ZTEST(controller_workflows, test_g_controller_clock)
                  "the clock in effect is the time set");
     zassert_true(wait_until(clock_shows_the_time_set), "STATUS does not show the time set");
     zassert_true(wait_until(clock_has_advanced), "the controller's clock does not advance");
+}
+
+/*
+ * WI-H13: the controller's recording settings, read on request, and a change. The simulated
+ * controller marks no stream operator-adjustable, so the change is refused ENGINEERING_ONLY
+ * with the settings in effect unchanged (controller interface, Recording configuration).
+ */
+static bool recording_read(void)
+{
+    take_diagnostics();
+    return recording.valid && !recording.reading;
+}
+
+ZTEST(controller_workflows, test_h_recording_settings)
+{
+    zassert_true(wait_until(not_executing), "execution still active");
+    furnace_hmi_controller_link_read_recording();
+    zassert_true(wait_until(recording_read), "the recording settings are not read: valid %u reading %u retries %u",
+                 recording.valid, recording.reading, (unsigned int)recording.retries);
+    printk("workflow: recording %u streams; first %u on %u every %u ms (%u..%u) adjustable %u\n",
+           recording.count, recording.streams[0].stream, recording.streams[0].enabled,
+           (unsigned int)recording.streams[0].interval_ms, (unsigned int)recording.streams[0].min_ms,
+           (unsigned int)recording.streams[0].max_ms, recording.streams[0].operator_adjustable);
+    zassert_equal(recording.count, 2U, "TRACE and HEALTH");
+    zassert_equal(recording.streams[0].stream, FURNACE_HMI_RECORDING_STREAM_TRACE);
+    zassert_equal(recording.streams[1].stream, FURNACE_HMI_RECORDING_STREAM_HEALTH);
+    zassert_true(recording.streams[0].min_ms <= recording.streams[0].interval_ms &&
+                     recording.streams[0].interval_ms <= recording.streams[0].max_ms,
+                 "the interval lies within its bounds");
+
+    const furnace_hmi_controller_recording_stream_t before = recording.streams[0];
+    const furnace_hmi_command_outcome_t o = run((furnace_hmi_command_t){
+        .kind = FURNACE_HMI_COMMAND_RECORDING_CHANGE, .recording_stream = before.stream,
+        .recording_enabled = !before.enabled, .recording_interval_ms = before.interval_ms});
+
+    if (before.operator_adjustable) {
+        zassert_equal(o.state, FURNACE_HMI_COMMAND_ACCEPTED, "APPLIED expected: %u", o.reason);
+    } else {
+        zassert_equal(o.state, FURNACE_HMI_COMMAND_REJECTED);
+        zassert_equal(o.reason, FURNACE_HMI_RECORDING_RESULT_ENGINEERING_ONLY, "ENGINEERING_ONLY expected: %u",
+                      o.reason);
+        zassert_equal(o.recording_enabled, before.enabled, "a refusal changes nothing");
+        zassert_equal(o.recording_interval_ms, before.interval_ms, "a refusal changes nothing");
+    }
+    zassert_equal(o.recording_stream, before.stream, "the result names the stream");
 }

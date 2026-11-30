@@ -43,9 +43,11 @@ static uint32_t library_sequence;
 /* The health and history (M21-7c): published when they change, under the same lock. */
 static furnace_hmi_controller_health_t health_mailbox;
 static furnace_hmi_controller_history_t history_mailbox;
+static furnace_hmi_controller_recording_t recording_mailbox;
 static uint32_t diagnostics_sequence;
 /* A history read the GUI asked for, taken by the link thread. */
 static atomic_t history_wanted;
+static atomic_t recording_wanted;
 
 /* Commands from the GUI context to the link thread: one slot each for ordinary and Stop. */
 struct command_slot {
@@ -156,6 +158,7 @@ static void publish_diagnostics(void)
     (void)k_mutex_lock(&mailbox_lock, K_FOREVER);
     health_mailbox = *furnace_hmi_controller_client_health(&client);
     history_mailbox = *furnace_hmi_controller_client_history(&client);
+    recording_mailbox = *furnace_hmi_controller_client_recording(&client);
     diagnostics_sequence++;
     (void)k_mutex_unlock(&mailbox_lock);
 }
@@ -195,13 +198,15 @@ static void take_commands(void)
 /*
  * One line, key=value, for people and for tools/controller_link_demo.py. library:
  * state/revision/count/controller revision; proposal: state/transaction; health:
- * valid/current/overall; history: state/count/reading/the three logs' states.
+ * valid/current/overall; history: state/count/reading/the three logs' states; recording (WI-H13):
+ * valid/reading/streams/retries.
  */
 static void trace(const furnace_hmi_controller_observation_t *o,
                   const furnace_hmi_controller_library_t *l)
 {
     const furnace_hmi_controller_health_t *h = furnace_hmi_controller_client_health(&client);
     const furnace_hmi_controller_history_t *y = furnace_hmi_controller_client_history(&client);
+    const furnace_hmi_controller_recording_t *r = furnace_hmi_controller_client_recording(&client);
 
     printk("hmi-link: link=%s availability=%s client=%08x session=%02x%02x%02x%02x "
            "changes=%u fw=%u boot=%u proto=%u.%u hello=%u status=%u temp=%d validity=%u "
@@ -209,7 +214,7 @@ static void trace(const furnace_hmi_controller_observation_t *o,
            "unack=%u faults=%u outdated=%u fresh=%u ready=%u requests=%u request_state=%u "
            "gaps=%u regressions=%u incomplete=%u caps_rejected=%u dropped=%u "
            "command=%u/%u/%u/%u stop=%u/%u/%u library=%u/%u/%u/%u proposal=%u/%u rx_lost=%u "
-           "health=%u/%u/%u history=%u/%u/%u/%u/%u/%u\n",
+           "health=%u/%u/%u history=%u/%u/%u/%u/%u/%u recording=%u/%u/%u/%u\n",
            link_names[o->link], availability_names[o->availability],
            (unsigned int)o->client_session_id, o->session_id[0], o->session_id[1],
            o->session_id[2], o->session_id[3], (unsigned int)o->controller_session_changes,
@@ -229,7 +234,8 @@ static void trace(const furnace_hmi_controller_observation_t *o,
            (unsigned int)l->library_revision, l->count, (unsigned int)o->library_revision,
            o->start_proposal.state, (unsigned int)o->start_proposal.transaction_id,
            (unsigned int)rx_lost, h->valid ? 1U : 0U, h->current ? 1U : 0U, h->overall, y->state,
-           y->count, y->reading ? 1U : 0U, y->logs[0].state, y->logs[1].state, y->logs[2].state);
+           y->count, y->reading ? 1U : 0U, y->logs[0].state, y->logs[1].state, y->logs[2].state,
+           r->valid ? 1U : 0U, r->reading ? 1U : 0U, r->count, (unsigned int)r->retries);
 }
 
 static void link_main(void *p1, void *p2, void *p3)
@@ -270,6 +276,9 @@ static void link_main(void *p1, void *p2, void *p3)
         }
         if (atomic_cas(&history_wanted, 1, 0)) {
             (void)furnace_hmi_controller_client_read_history(&client);
+        }
+        if (atomic_cas(&recording_wanted, 1, 0)) {
+            (void)furnace_hmi_controller_client_read_diag_config(&client);
         }
         furnace_hmi_controller_client_poll(&client, now);
         take_commands();
@@ -349,6 +358,7 @@ bool furnace_hmi_controller_link_take_library(furnace_hmi_controller_library_t *
 
 bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_t *health,
                                                   furnace_hmi_controller_history_t *history,
+                                                  furnace_hmi_controller_recording_t *recording,
                                                   uint32_t *seen)
 {
     bool taken = false;
@@ -359,6 +369,7 @@ bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_
     if (diagnostics_sequence != *seen) {
         *health = health_mailbox;
         *history = history_mailbox;
+        *recording = recording_mailbox;
         *seen = diagnostics_sequence;
         taken = true;
     }
@@ -369,6 +380,11 @@ bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_
 void furnace_hmi_controller_link_read_history(void)
 {
     (void)atomic_set(&history_wanted, 1);
+}
+
+void furnace_hmi_controller_link_read_recording(void)
+{
+    (void)atomic_set(&recording_wanted, 1);
 }
 
 uint32_t furnace_hmi_controller_link_submit(const furnace_hmi_command_t *command)

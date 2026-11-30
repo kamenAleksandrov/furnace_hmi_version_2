@@ -31,16 +31,20 @@ bool furnace_hmi_controller_link_take_library(furnace_hmi_controller_library_t *
                                               uint32_t *seen);
 
 /**
- * Copy the newest published health and history (M21-7c) into the outputs when
- * they are newer than *seen, and update *seen. Never waits, as
+ * Copy the newest published health and history (M21-7c) and recording settings (WI-H13) into
+ * the outputs when they are newer than *seen, and update *seen. Never waits, as
  * furnace_hmi_controller_link_take().
  */
 bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_t *health,
                                                   furnace_hmi_controller_history_t *history,
+                                                  furnace_hmi_controller_recording_t *recording,
                                                   uint32_t *seen);
 
 /** Ask the link thread to read the controller's event history (M21-7c). Never waits. */
 void furnace_hmi_controller_link_read_history(void);
+
+/** Ask the link thread to read the controller's recording settings (WI-H13). Never waits. */
+void furnace_hmi_controller_link_read_recording(void);
 
 /**
  * Hand an operator command to the link thread, which submits it at its next

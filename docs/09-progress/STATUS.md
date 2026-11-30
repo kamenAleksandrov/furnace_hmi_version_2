@@ -1,5 +1,17 @@
 # Project status
 
+**Fact (2026-11-30, furnace WI-H13-b1 Settings > Recording, draft):** the controller's recording settings have their own Settings tab, placed there by the owner on 2026-11-30 (ADR-0020). Stacked on WI-H13-a (#32).
+- **Screens:** opening the tab reads the settings. Each stream shows its interval and bounds; an operator-adjustable stream has an interval keypad (whole seconds) and on/off, both sent as `RECORDING_CHANGE`, with the answer shown. An engineering-only stream is shown only, and the event log is always on. The web demo and the labs match.
+- **Zephyr app:** the link thread reads the settings on request and publishes them with the diagnostics. The GUI redraws the tab only when they change.
+- **Checks:**
+  - `furnace_hmi_operator_recording_check`, run on the desktop and in Zephyr, covers both the controller form and the lab form.
+  - The web smoke test has Recording assertions.
+  - Client workflow `test_h_recording_settings` runs against the simulated controller. It marks no stream adjustable, so the change is answered `ENGINEERING_ONLY`.
+  - The UI lab captures `settings-recording` with the fullest rail.
+- **Open:**
+  - The defaults and bounds (SD-23).
+  - Run history (WI-H13-b2), then the log filters and the health dashboard.
+
 **Fact (2026-11-30, WI-H10 Cyrillic program names, draft):** Cyrillic is drawn (Tektur fallback of
 the HMI font, cap-height matched) and can be typed (Bulgarian BDS keyboard layout behind a build
 configuration, off by default), by the owner's decisions of 2026-11-30 (ADR-0012 addendum, Phase

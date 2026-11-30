@@ -174,6 +174,9 @@ typedef enum {
     OPERATOR_ACTION_SETTINGS_SHOW_CLOCK,
     /* M21-7d: Settings > Programs, the planning reference's keypad. */
     OPERATOR_ACTION_SETTINGS_EDIT_REFERENCE,
+    /* WI-H13: Settings > Recording, a stream's interval keypad and its on/off. */
+    OPERATOR_ACTION_SETTINGS_EDIT_RECORDING,
+    OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING,
     OPERATOR_ACTION_SETTINGS_CLOCK_STEP,
     OPERATOR_ACTION_SETTINGS_CLOCK_SET,
     OPERATOR_ACTION_SETTINGS_SHOW_CONNECTION_SETUP,
@@ -2481,6 +2484,7 @@ enum {
     OPERATOR_KEYBOARD_TARGET_MANUAL_RATE,
     OPERATOR_KEYBOARD_TARGET_STAGE_POSITION,
     OPERATOR_KEYBOARD_TARGET_PLANNING_REFERENCE,
+    OPERATOR_KEYBOARD_TARGET_RECORDING_INTERVAL,
 };
 
 enum {
@@ -3315,6 +3319,7 @@ static bool keyboard_open_text(
 }
 
 static void change_planning_reference(furnace_hmi_operator_screens_t *explorer, int32_t decicelsius);
+static void change_recording_interval(furnace_hmi_operator_screens_t *explorer, int32_t seconds);
 
 static bool keyboard_open_number(
     furnace_hmi_operator_screens_t *explorer,
@@ -3389,6 +3394,9 @@ static void keyboard_apply_value(furnace_hmi_operator_screens_t *explorer)
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_PLANNING_REFERENCE) {
         change_planning_reference(explorer, numeric_value);
+    }
+    else if (target == OPERATOR_KEYBOARD_TARGET_RECORDING_INTERVAL) {
+        change_recording_interval(explorer, numeric_value);
     }
     const bool manual_value = target == OPERATOR_KEYBOARD_TARGET_MANUAL_TARGET ||
         target == OPERATOR_KEYBOARD_TARGET_MANUAL_RATE;
@@ -7978,6 +7986,8 @@ enum {
     OPERATOR_SETTINGS_TAB_SYSTEM,
     /* M21-7d (interface Q17): after System, so the earlier categories keep their numbers. */
     OPERATOR_SETTINGS_TAB_PROGRAMS,
+    /* WI-H13 (owner 2026-11-30): the controller's recording settings, last for the same reason. */
+    OPERATOR_SETTINGS_TAB_RECORDING,
     OPERATOR_SETTINGS_TAB_COUNT,
 };
 
@@ -7993,6 +8003,7 @@ static const furnace_hmi_ui_string_id_t settings_tab_ids[] = {
     FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_CONNECTIONS,
     FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SYSTEM,
     FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_PROGRAMS,
+    FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RECORDING,
 };
 
 /* Connections is listed only when the controller reports server/Bluetooth enabled. */
@@ -8088,6 +8099,7 @@ static const char *settings_tab_subtitle(uint8_t tab)
         FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_CONNECTIONS,
         FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_SYSTEM,
         FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_PROGRAMS,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_RECORDING,
     };
     return ui_string(ids[tab % OPERATOR_SETTINGS_TAB_COUNT]);
 }
@@ -8318,7 +8330,7 @@ static lv_obj_t *create_settings_category_button(
     }
     static const furnace_hmi_icon_t settings_tab_icons[] = {
         FURNACE_HMI_ICON_SUN, FURNACE_HMI_ICON_CLOCK, FURNACE_HMI_ICON_SIGNAL, FURNACE_HMI_ICON_POWER,
-        FURNACE_HMI_ICON_PROGRAM,
+        FURNACE_HMI_ICON_PROGRAM, FURNACE_HMI_ICON_CHART,
     };
     const bool active = explorer->settings_tab == tab;
     style_rail_button(button, settings_tab_icons[tab % (sizeof(settings_tab_icons) / sizeof(settings_tab_icons[0]))]);
@@ -9219,6 +9231,248 @@ static bool settings_build_programs(furnace_hmi_operator_screens_t *explorer, lv
     return settings_add_cards(explorer, grid, cards, sizeof(cards) / sizeof(cards[0]));
 }
 
+/* ---- Settings > Recording (WI-H13; ADR-0020; controller interface "Recording configuration") -- */
+
+/* RECORDING_RESULT refusals (controller interface). */
+#define OPERATOR_RECORDING_RESULT_OUT_OF_RANGE 1U
+#define OPERATOR_RECORDING_RESULT_SESSION_ACTIVE 2U
+#define OPERATOR_RECORDING_RESULT_BUSY 3U
+#define OPERATOR_RECORDING_RESULT_ENGINEERING_ONLY 4U
+
+/*
+ * The labs' controller: an operator-adjustable temperature trace and engineering-only health
+ * snapshots, so both cases can be seen. Simulation values, not the controller's (SD-23 open).
+ */
+static void simulate_recording(furnace_hmi_operator_screens_t *explorer)
+{
+    furnace_hmi_controller_recording_t *r = &explorer->simulated_recording;
+    (void)memset(r, 0, sizeof(*r));
+    r->valid = true;
+    r->count = 2U;
+    r->streams[0] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_TRACE, .enabled = true, .operator_adjustable = true,
+        .interval_ms = 30000U, .min_ms = 1000U, .max_ms = 600000U };
+    r->streams[1] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_HEALTH, .enabled = true, .operator_adjustable = false,
+        .interval_ms = 60000U, .min_ms = 10000U, .max_ms = 3600000U };
+    explorer->recording = r;
+}
+
+static const furnace_hmi_controller_recording_stream_t *recording_stream_at(
+    const furnace_hmi_operator_screens_t *explorer, int index)
+{
+    const furnace_hmi_controller_recording_t *r = explorer->recording;
+    if (r == NULL || !r->valid || index < 0 || index >= (int)r->count ||
+        index >= (int)FURNACE_HMI_CONTROLLER_RECORDING_STREAMS) {
+        return NULL;
+    }
+    return &r->streams[index];
+}
+
+static void recording_stream_name(uint8_t stream, char *buffer, size_t capacity)
+{
+    if (stream == FURNACE_HMI_RECORDING_STREAM_TRACE) {
+        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE));
+    } else if (stream == FURNACE_HMI_RECORDING_STREAM_HEALTH) {
+        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH));
+    } else {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STREAM_FORMAT),
+                       (unsigned int)stream);
+    }
+}
+
+/* "30 s", "2 min", "1 min 30 s"; a part of a second is shown in milliseconds. */
+static void recording_duration_text(uint32_t ms, char *buffer, size_t capacity)
+{
+    const uint32_t seconds = ms / 1000U;
+    if (ms % 1000U != 0U) {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MILLISECONDS_FORMAT),
+                       (unsigned int)ms);
+    } else if (seconds < 60U) {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_SECONDS_FORMAT),
+                       (unsigned int)seconds);
+    } else if (seconds % 60U == 0U) {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MINUTES_FORMAT),
+                       (unsigned int)(seconds / 60U));
+    } else {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MINUTES_SECONDS_FORMAT),
+                       (unsigned int)(seconds / 60U), (unsigned int)(seconds % 60U));
+    }
+}
+
+/*
+ * Offered for an operator-adjustable stream when no command is waiting. Execution holds the
+ * Running or Manual page, so Settings is not open then; the controller refuses a change during
+ * execution anyway (SESSION_ACTIVE, shown as its answer).
+ */
+static bool recording_changeable(const furnace_hmi_operator_screens_t *explorer,
+                                 const furnace_hmi_controller_recording_stream_t *s)
+{
+    return s != NULL && s->operator_adjustable && s->min_ms <= s->max_ms &&
+           explorer->recording_outcome != FURNACE_HMI_OPERATOR_SETTING_PENDING &&
+           (explorer->simulated_responses ||
+            (!explorer->command_awaiting && !stop_in_progress(explorer) &&
+             explorer->request.kind == FURNACE_HMI_OPERATOR_REQUEST_NONE));
+}
+
+/* The enable and the interval change together (controller interface): the other as shown. */
+static void change_recording(furnace_hmi_operator_screens_t *explorer, int index, bool enabled, uint32_t interval_ms)
+{
+    const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, index);
+    explorer->recording_outcome_stream = s != NULL ? s->stream : 0U;
+    if (!recording_changeable(explorer, s)) {
+        /* It became unchangeable while the keypad was open: nothing is sent, and that is said. */
+        explorer->recording_outcome = FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED;
+        return;
+    }
+    if (explorer->simulated_responses) {
+        /* The lab's controller: its rule (interface, Recording configuration), no message. */
+        const bool within = interval_ms >= s->min_ms && interval_ms <= s->max_ms;
+        if (within) {
+            furnace_hmi_controller_recording_stream_t *own = &explorer->simulated_recording.streams[index];
+            own->enabled = enabled;
+            own->interval_ms = interval_ms;
+        }
+        explorer->recording_outcome = within ? FURNACE_HMI_OPERATOR_SETTING_APPLIED
+                                             : FURNACE_HMI_OPERATOR_SETTING_OUT_OF_RANGE;
+        return;
+    }
+    post_request(explorer, FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE);
+    if (explorer->request.kind == FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE) {
+        explorer->request.recording_stream = s->stream;
+        explorer->request.recording_enabled = enabled;
+        explorer->request.recording_interval_ms = interval_ms;
+        explorer->recording_outcome = FURNACE_HMI_OPERATOR_SETTING_PENDING;
+    }
+    else {
+        explorer->recording_outcome = FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED;
+    }
+}
+
+static void change_recording_interval(furnace_hmi_operator_screens_t *explorer, int32_t seconds)
+{
+    const int index = explorer->recording_edit_stream;
+    const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, index);
+    if (seconds < 0 || s == NULL) {
+        explorer->recording_outcome = FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED;
+        return;
+    }
+    change_recording(explorer, index, s->enabled, (uint32_t)seconds * 1000U);
+}
+
+static furnace_hmi_ui_string_id_t recording_outcome_text(furnace_hmi_operator_setting_outcome_t outcome)
+{
+    switch (outcome) {
+    case FURNACE_HMI_OPERATOR_SETTING_PENDING:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_PENDING;
+    case FURNACE_HMI_OPERATOR_SETTING_APPLIED:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_APPLIED;
+    case FURNACE_HMI_OPERATOR_SETTING_OUT_OF_RANGE:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUT_OF_RANGE;
+    case FURNACE_HMI_OPERATOR_SETTING_SESSION_ACTIVE:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_SESSION_ACTIVE;
+    case FURNACE_HMI_OPERATOR_SETTING_BUSY:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_BUSY;
+    case FURNACE_HMI_OPERATOR_SETTING_ENGINEERING_ONLY:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_REFUSED_ENGINEERING;
+    case FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_APPLIED;
+    case FURNACE_HMI_OPERATOR_SETTING_UNKNOWN:
+        return FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_UNKNOWN;
+    default:
+        return FURNACE_HMI_UI_STRING_COUNT;
+    }
+}
+
+/* One stream's row: its interval (keypad) over two columns, its on/off in the third. */
+static bool recording_add_stream(furnace_hmi_operator_screens_t *explorer, lv_obj_t *grid, int index)
+{
+    const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, index);
+    char name[48];
+    char interval[32];
+    char value[48];
+    char low[32];
+    char high[32];
+    char range[96];
+    recording_stream_name(s->stream, name, sizeof(name));
+    recording_duration_text(s->interval_ms, interval, sizeof(interval));
+    (void)snprintf(value, sizeof(value), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVERY_FORMAT), interval);
+    recording_duration_text(s->min_ms, low, sizeof(low));
+    recording_duration_text(s->max_ms, high, sizeof(high));
+    (void)snprintf(range, sizeof(range), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_RANGE_FORMAT), low, high);
+    const bool changeable = recording_changeable(explorer, s);
+    const furnace_hmi_ui_string_id_t outcome = explorer->recording_outcome_stream == s->stream
+        ? recording_outcome_text(explorer->recording_outcome) : FURNACE_HMI_UI_STRING_COUNT;
+    const char *caption = !s->operator_adjustable ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ENGINEERING_ONLY)
+        : outcome != FURNACE_HMI_UI_STRING_COUNT ? ui_string(outcome)
+        : range;
+    const char *toggle_caption = !s->operator_adjustable
+        ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ENGINEERING_ONLY)
+        : !changeable ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_WAITING)
+        : ui_string(s->enabled ? FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF
+                               : FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_ON);
+    const operator_card_t cards[] = {
+        { .label = name, .value = value, .caption = caption,
+          .tag = changeable ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SET) : NULL,
+          .tag_color = OPERATOR_MUTED, .tag_icon = FURNACE_HMI_ICON_PENCIL, .has_tag_icon = changeable,
+          .edge = changeable ? OPERATOR_TONE_TILE : OPERATOR_TONE_FLAT,
+          .action = OPERATOR_ACTION_SETTINGS_EDIT_RECORDING,
+          .action_value = index, .column = 0U, .row = (uint8_t)index, .column_span = 2U,
+          .value_font = &furnace_hmi_font_semibold_18 },
+        { .label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STATE),
+          .value = ui_string(s->enabled ? FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ON
+                                        : FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OFF),
+          .caption = toggle_caption, .edge = changeable ? OPERATOR_TONE_TILE : OPERATOR_TONE_FLAT,
+          .action = OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING,
+          .action_value = index, .column = 2U, .row = (uint8_t)index,
+          .value_font = &furnace_hmi_font_semibold_18 },
+    };
+    return settings_add_cards(explorer, grid, cards, sizeof(cards) / sizeof(cards[0]));
+}
+
+static bool settings_build_recording(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body)
+{
+    /* Opening the tab reads the controller's settings once (the labs simulate them). */
+    if (!explorer->recording_tab_shown) {
+        explorer->recording_tab_shown = true;
+        explorer->recording_read_wanted = !explorer->simulated_responses;
+    }
+    const furnace_hmi_controller_recording_t *r = explorer->recording;
+    const bool known = r != NULL && r->valid;
+    const uint8_t streams = known ? (r->count < FURNACE_HMI_CONTROLLER_RECORDING_STREAMS
+                                         ? r->count : FURNACE_HMI_CONTROLLER_RECORDING_STREAMS) : 0U;
+    const uint8_t rows = (uint8_t)((streams > 0U ? streams : 1U) + 1U);
+    lv_obj_t *grid = create_card_grid(body, 3U, rows < 3U ? 3U : rows);
+    if (grid == NULL) {
+        return false;
+    }
+    if (!known || streams == 0U) {
+        const operator_card_t none = {
+            .label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RECORDING),
+            .value = ui_string(!known && r != NULL && r->reading ? FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_READING
+                               : !known ? FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_READ
+                                        : FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NONE),
+            .caption = known ? NULL : ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_READ_CAPTION),
+            .edge = OPERATOR_TONE_FLAT, .column = 0U, .row = 0U, .column_span = 3U,
+            .value_font = &furnace_hmi_font_semibold_18 };
+        if (create_card(explorer, grid, &none) == NULL) {
+            return false;
+        }
+    }
+    for (uint8_t index = 0U; index < streams; ++index) {
+        if (!recording_add_stream(explorer, grid, index)) {
+            return false;
+        }
+    }
+    const operator_card_t events = {
+        .label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS),
+        .value = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ALWAYS_ON),
+        .caption = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS_CAPTION),
+        .edge = OPERATOR_TONE_FLAT, .column = 0U, .row = (uint8_t)(rows - 1U), .column_span = 3U,
+        .value_font = &furnace_hmi_font_semibold_18 };
+    return create_card(explorer, grid, &events) != NULL;
+}
+
 static bool settings_build_connections(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body)
 {
     lv_obj_t *grid = create_card_grid(body, 2U, 2U);
@@ -9568,6 +9822,8 @@ static bool build_settings(furnace_hmi_operator_screens_t *explorer)
         return settings_build_system(explorer, body);
     case OPERATOR_SETTINGS_TAB_PROGRAMS:
         return settings_build_programs(explorer, body);
+    case OPERATOR_SETTINGS_TAB_RECORDING:
+        return settings_build_recording(explorer, body);
     default:
         return false;
     }
@@ -9579,6 +9835,9 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
 {
     if (explorer == NULL || explorer->root == NULL) {
         return false;
+    }
+    if (explorer->page != FURNACE_HMI_OPERATOR_PAGE_SETTINGS || explorer->settings_tab != OPERATOR_SETTINGS_TAB_RECORDING) {
+        explorer->recording_tab_shown = false; /* WI-H13: the next opening reads the settings again */
     }
     clear_modal(explorer);
     if (explorer->stage_dialog != NULL && lv_obj_is_valid(explorer->stage_dialog)) {
@@ -10336,6 +10595,23 @@ static void ordinary_command_done(furnace_hmi_operator_screens_t *explorer,
     }
     if (kind == FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART) {
         restart_change_done(explorer, feedback);
+        return;
+    }
+    if (kind == FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE) {
+        /* WI-H13: Settings > Recording shows the answer; the settings in effect come with the client's. */
+        explorer->recording_outcome =
+            feedback->state == FURNACE_HMI_FEEDBACK_ACCEPTED ? FURNACE_HMI_OPERATOR_SETTING_APPLIED
+            : feedback->state == FURNACE_HMI_FEEDBACK_UNRESOLVED ? FURNACE_HMI_OPERATOR_SETTING_UNKNOWN
+            : feedback->state != FURNACE_HMI_FEEDBACK_REJECTED ? FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED
+            : feedback->reason == OPERATOR_RECORDING_RESULT_OUT_OF_RANGE ? FURNACE_HMI_OPERATOR_SETTING_OUT_OF_RANGE
+            : feedback->reason == OPERATOR_RECORDING_RESULT_SESSION_ACTIVE ? FURNACE_HMI_OPERATOR_SETTING_SESSION_ACTIVE
+            : feedback->reason == OPERATOR_RECORDING_RESULT_BUSY ? FURNACE_HMI_OPERATOR_SETTING_BUSY
+            : feedback->reason == OPERATOR_RECORDING_RESULT_ENGINEERING_ONLY ? FURNACE_HMI_OPERATOR_SETTING_ENGINEERING_ONLY
+                                                                               : FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED;
+        if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_SETTINGS) {
+            (void)rebuild_page_keeping_modal(explorer);
+        }
+        flush_manual_retarget(explorer);
         return;
     }
     if (kind == FURNACE_HMI_OPERATOR_REQUEST_PLANNING_REFERENCE) {
@@ -11817,6 +12093,29 @@ static void apply_action(
                 1, true);
         }
         break;
+    case OPERATOR_ACTION_SETTINGS_EDIT_RECORDING: {
+        const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, value);
+        if (recording_changeable(explorer, s)) {
+            char name[48];
+            char title[64];
+            recording_stream_name(s->stream, name, sizeof(name));
+            (void)snprintf(title, sizeof(title), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_KEYPAD_FORMAT), name);
+            explorer->recording_edit_stream = (uint8_t)value;
+            const uint32_t low = (s->min_ms + 999U) / 1000U;
+            (void)keyboard_open_number(explorer, title, (int32_t)(s->interval_ms / 1000U),
+                                       OPERATOR_KEYBOARD_TARGET_RECORDING_INTERVAL, 0U,
+                                       (int32_t)(low > 0U ? low : 1U), (int32_t)(s->max_ms / 1000U), 1, false);
+        }
+        break;
+    }
+    case OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING: {
+        const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, value);
+        if (recording_changeable(explorer, s)) {
+            change_recording(explorer, value, !s->enabled, s->interval_ms);
+            (void)rebuild_page(explorer);
+        }
+        break;
+    }
     case OPERATOR_ACTION_SETTINGS_SHOW_CLOCK:
         /* An unknown clock starts the picker at the first date the controller accepts. */
         explorer->clock_draft = explorer->clock_known
@@ -12632,6 +12931,9 @@ bool furnace_hmi_operator_screens_create(
     explorer->simulated_responses = content->simulated_responses;
     explorer->program_limits = content->program_limits;
     explorer->planning_reference = content->planning_reference;
+    if (content->simulated_responses) {
+        simulate_recording(explorer); /* WI-H13 */
+    }
     if (content->device_catalogue_known) {
         explorer->device_catalogue = content->device_catalogue;
     }
@@ -13391,6 +13693,28 @@ bool furnace_hmi_operator_screens_set_program_limits(
     }
     /* What the controller's state enables and shows (Manual Start among it) follows the limits too. */
     return explorer->state == NULL || furnace_hmi_operator_screens_update(explorer, explorer->state);
+}
+
+bool furnace_hmi_operator_screens_set_recording(furnace_hmi_operator_screens_t *explorer,
+                                                const furnace_hmi_controller_recording_t *recording)
+{
+    if (explorer == NULL || explorer->root == NULL || recording == NULL) {
+        return false;
+    }
+    explorer->recording = recording;
+    if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_SETTINGS && explorer->settings_tab == OPERATOR_SETTINGS_TAB_RECORDING) {
+        return rebuild_page_keeping_modal(explorer);
+    }
+    return true;
+}
+
+bool furnace_hmi_operator_screens_take_recording_read(furnace_hmi_operator_screens_t *explorer)
+{
+    if (explorer == NULL || !explorer->recording_read_wanted) {
+        return false;
+    }
+    explorer->recording_read_wanted = false;
+    return true;
 }
 
 bool furnace_hmi_operator_screens_take_history_read(furnace_hmi_operator_screens_t *explorer)

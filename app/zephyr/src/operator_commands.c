@@ -141,6 +141,13 @@ bool furnace_hmi_operator_command_for(const furnace_hmi_operator_request_t *requ
         /* CONTROLLER_RESTART (WI-H09); the controller decides and answers once. */
         command->kind = FURNACE_HMI_COMMAND_CONTROLLER_RESTART;
         return true;
+    case FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE:
+        /* RECORDING_CHANGE (WI-H13); the controller checks authority, bounds and execution. */
+        command->kind = FURNACE_HMI_COMMAND_RECORDING_CHANGE;
+        command->recording_stream = request->recording_stream;
+        command->recording_enabled = request->recording_enabled;
+        command->recording_interval_ms = request->recording_interval_ms;
+        return true;
     default:
         return false;
     }

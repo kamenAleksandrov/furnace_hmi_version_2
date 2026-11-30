@@ -33,6 +33,9 @@ typedef struct furnace_hmi_gui_host {
     /* The controller's health and history (M21-7c), shown by the screens as they are. */
     furnace_hmi_controller_health_t health;
     furnace_hmi_controller_history_t history;
+    /* WI-H13: the controller's recording settings; the screens are told only when they change. */
+    furnace_hmi_controller_recording_t recording;
+    furnace_hmi_controller_recording_t shown_recording;
     /* M21-7d: the controller's program limits and planning reference as the screens use them. */
     furnace_hmi_operator_program_limits_t limits;
     furnace_hmi_operator_planning_reference_t reference;
