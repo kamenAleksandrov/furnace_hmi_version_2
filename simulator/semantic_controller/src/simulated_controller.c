@@ -50,6 +50,8 @@ const char *furnace_hmi_sim_scenario_name(furnace_hmi_sim_scenario_t scenario)
         [FURNACE_HMI_SIM_SCENARIO_SENSOR_FAULT] = "sensor-fault",
         [FURNACE_HMI_SIM_SCENARIO_POWER_LOSS] = "power-loss",
         [FURNACE_HMI_SIM_SCENARIO_DECISION] = "decision",
+        [FURNACE_HMI_SIM_SCENARIO_MEASUREMENT_LOST] = "measurement-lost",
+        [FURNACE_HMI_SIM_SCENARIO_COVERED] = "covered",
     };
 
     if (scenario >= FURNACE_HMI_SIM_SCENARIO_COUNT) {
@@ -296,6 +298,19 @@ static void fill_fault_entries(furnace_hmi_simulator_t *simulator)
             .fault_id = fault_id, .source = 0U, .active = true, .latched = !decision,
             .acknowledged = false, .continuable = decision,
             .recovery = decision ? FURNACE_HMI_FAULT_RECOVERY_RESUME : FURNACE_HMI_FAULT_RECOVERY_OPERATOR,
+        };
+    }
+    /* WI-F03: a Continue covered this one for the run (its cover used up), and an earlier run's another. */
+    if (state->faults_known && simulator->scenario == FURNACE_HMI_SIM_SCENARIO_COVERED &&
+        state->fault_count + 2U <= FURNACE_HMI_DASHBOARD_MAX_FAULTS) {
+        state->faults[state->fault_count++] = (furnace_hmi_fault_entry_t) {
+            .fault_id = SIM_FAULT_LAG, .source = 0U, .active = false, .latched = false, .acknowledged = true,
+            .recovery = FURNACE_HMI_FAULT_RECOVERY_RESUME,
+            .covered = true, .covered_repeats = 3U, .cover_exhaustions = 1U,
+        };
+        state->faults[state->fault_count++] = (furnace_hmi_fault_entry_t) {
+            .fault_id = SIM_FAULT_TARGET_WAIT, .source = 0U, .active = false, .latched = true, .acknowledged = true,
+            .recovery = FURNACE_HMI_FAULT_RECOVERY_OPERATOR, .covered_repeats = 2U,
         };
     }
     state->fault_total = state->fault_count;
@@ -586,6 +601,59 @@ void furnace_hmi_simulator_set_scenario(
             FURNACE_HMI_VALUE_VALIDITY_CURRENT
         );
         fill_graph(&simulator->state, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+        break;
+
+    case FURNACE_HMI_SIM_SCENARIO_MEASUREMENT_LOST:
+        /* The measurement is lost: heating stops and the run pauses for five minutes of assistance time. */
+        fill_current_common(&simulator->state);
+        simulator->state.run_state = FURNACE_HMI_RUN_STATE_PAUSED;
+        simulator->state.heater_demand_percent.value = 0;
+        simulator->state.estimated_power_kw_x100.value = 0;
+        simulator->state.assistance_remaining_seconds = i32_value(
+            300,
+            FURNACE_HMI_VALUE_PROVENANCE_MEASURED,
+            FURNACE_HMI_VALUE_VALIDITY_CURRENT
+        );
+        fill_graph(&simulator->state, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+        break;
+
+    case FURNACE_HMI_SIM_SCENARIO_COVERED:
+        /* A run that went on after a Continue has finished and cools: three repeats were covered. */
+        fill_current_common(&simulator->state);
+        simulator->state.run_state = FURNACE_HMI_RUN_STATE_COMPLETE;
+        simulator->state.run_phase = FURNACE_HMI_RUN_PHASE_COOLING;
+        simulator->state.stage_index = simulator->state.stage_count;
+        (void)snprintf(simulator->state.stage_name, sizeof(simulator->state.stage_name), "%s",
+                       "Automatic cooling");
+        simulator->state.elapsed_seconds.value = (int32_t)SIM_CURING_END_SECONDS;
+        simulator->state.remaining_seconds.value = 0;
+        simulator->state.cooling_elapsed_seconds = i32_value(
+            17 * 60,
+            FURNACE_HMI_VALUE_PROVENANCE_MEASURED,
+            FURNACE_HMI_VALUE_VALIDITY_CURRENT
+        );
+        simulator->state.cooling_remaining_seconds = i32_value(
+            25 * 60,
+            FURNACE_HMI_VALUE_PROVENANCE_ESTIMATED,
+            FURNACE_HMI_VALUE_VALIDITY_CURRENT
+        );
+        simulator->state.current_temperature_c.value = 102;
+        simulator->state.target_temperature_c.value = 30;
+        simulator->state.heater_demand_percent.value = 0;
+        simulator->state.estimated_power_kw_x100.value = 0;
+        /* The controller holds the screens on Running while the final cooling goes on. */
+        simulator->state.navigation_permitted = bool_value(
+            false,
+            FURNACE_HMI_VALUE_PROVENANCE_MEASURED,
+            FURNACE_HMI_VALUE_VALIDITY_CURRENT
+        );
+        simulator->state.covered_repeats = i32_value(
+            3,
+            FURNACE_HMI_VALUE_PROVENANCE_MEASURED,
+            FURNACE_HMI_VALUE_VALIDITY_CURRENT
+        );
+        fill_graph(&simulator->state, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+        track_planned_measurements(&simulator->state, SIM_CURING_END_SECONDS + 17U * 60U);
         break;
 
     case FURNACE_HMI_SIM_SCENARIO_COUNT:
@@ -1296,6 +1364,13 @@ void furnace_hmi_simulator_tick(
 
     simulator->virtual_elapsed_seconds += elapsed_seconds;
     furnace_hmi_dashboard_state_t *state = &simulator->state;
+    if (state->assistance_remaining_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT) {
+        /* The countdown of a paused run; at zero the controller would end the run, which is not simulated. */
+        state->assistance_remaining_seconds.value = state->assistance_remaining_seconds.value > (int32_t)elapsed_seconds
+            ? state->assistance_remaining_seconds.value - (int32_t)elapsed_seconds : 0;
+        state->state_revision += 1U;
+        return;
+    }
     if (state->awaiting_decision) {
         state->decision_remaining_seconds.value = state->decision_remaining_seconds.value > (int32_t)elapsed_seconds
             ? state->decision_remaining_seconds.value - (int32_t)elapsed_seconds : 0;

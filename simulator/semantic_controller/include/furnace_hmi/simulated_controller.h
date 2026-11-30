@@ -28,6 +28,10 @@ typedef enum {
     FURNACE_HMI_SIM_SCENARIO_POWER_LOSS,
     /* A quality fault awaits the operator's decision (Phase 21 M21-5c). */
     FURNACE_HMI_SIM_SCENARIO_DECISION,
+    /* A paused run counts its measurement-loss assistance time (WI-E15, wire 0.17). */
+    FURNACE_HMI_SIM_SCENARIO_MEASUREMENT_LOST,
+    /* A finished run whose repeats a Continue covered, with the cover counts per fault entry (WI-F03). */
+    FURNACE_HMI_SIM_SCENARIO_COVERED,
     FURNACE_HMI_SIM_SCENARIO_COUNT,
 } furnace_hmi_sim_scenario_t;
 

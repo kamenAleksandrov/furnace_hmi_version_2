@@ -222,6 +222,21 @@ Neither shows that an operator's tap reaches the controller and that its answer 
     as current, the library never shown, the relay ignoring hold. Each fails the scenario it
     should (Continue W6, Confirm W2, hold W10, stale W10 and W8).
 
+### Wire 0.17 sync: the pause countdown and the cover counts
+
+**Owner decisions (2026-11-30)**, on firmware PR #86 (wire 0.17; the codec is synced at `30f0274`):
+- **WI-E15, pause countdown:** a run paused because the measurement was lost shows a countdown in
+  its notice, as the decision does: "Measurement lost - the run ends in m:ss unless the
+  measurement returns", amber, under the stage line on Running and under the readings on Manual.
+  A value that is not current shows "Unknown".
+- **WI-F03, cover counts:** the Faults dialog tells, per entry, "Continued for this run - n
+  repeats covered" or "n repeats were covered" and "cover used up" when a cover ran out; a
+  completed or stopped run shows "Covered repeats: n" when there were some.
+- All texts are catalogue strings; both labs and the web demo play both cases (scenarios
+  `measurement-lost` and `covered`).
+
+Recurrence summaries beyond these counts stay as recorded for M3.
+
 ### M21-2b design
 
 Owner decision 2026-11-10 (after M21-3): migrate the lab's Home, Programs, Running, Manual, Settings

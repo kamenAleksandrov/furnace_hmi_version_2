@@ -884,6 +884,218 @@ static int decision_commands(const char **failure)
     return 0;
 }
 
+/* ---- WI-E15 and WI-F03 (wire 0.17, owner 2026-11-30): the pause countdown and the cover counts ---- */
+
+/* The label with exactly this text, and no hidden object around it. */
+static bool label_shown(lv_obj_t *root, const char *text)
+{
+    lv_refr_now(NULL);
+    lv_obj_t *object = furnace_hmi_probe_label_with_text(root, text);
+    if (object == NULL) {
+        return false;
+    }
+    for (; object != NULL; object = lv_obj_get_parent(object)) {
+        if (lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void notice_text(char *text, size_t capacity, const char *clock)
+{
+    (void)snprintf(text, capacity, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_ASSISTANCE_NOTICE), clock);
+}
+
+static void set_count(furnace_hmi_i32_value_t *value, int32_t number, furnace_hmi_value_validity_t validity)
+{
+    *value = (furnace_hmi_i32_value_t){
+        .value = number, .provenance = FURNACE_HMI_VALUE_PROVENANCE_MEASURED, .validity = validity};
+}
+
+/* A paused run counting its assistance time: the countdown follows without a rebuild, the unknown text
+ * replaces a live time that is not current, and nothing shows when no time counts. */
+static int assistance_countdown(const char **failure, int code)
+{
+    char text[160];
+    char unknown[160];
+
+    notice_text(unknown, sizeof(unknown), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN));
+    set_count(&state.assistance_remaining_seconds, 299, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+    notice_text(text, sizeof(text), "4:59");
+    if (!update() || !label_shown(screens.root, text) || label_shown(screens.root, unknown)) {
+        return failed(failure, "A paused run does not show its assistance countdown.", code);
+    }
+    lv_obj_t *notice = screens.pause_notice;
+    state.assistance_remaining_seconds.value = 298;
+    notice_text(text, sizeof(text), "4:58");
+    if (!update() || screens.pause_notice != notice || notice == NULL || !label_shown(screens.root, text)) {
+        return failed(failure, "The assistance countdown does not follow the controller without a rebuild.", code + 1);
+    }
+    state.assistance_remaining_seconds.validity = FURNACE_HMI_VALUE_VALIDITY_STALE;
+    if (!update() || !label_shown(screens.root, unknown) || label_shown(screens.root, text)) {
+        return failed(failure, "A countdown that is not current looks live.", code + 2);
+    }
+    state.assistance_remaining_seconds.validity = FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE;
+    if (!update() || label_shown(screens.root, unknown) || label_shown(screens.root, text) ||
+        (screens.pause_notice != NULL && !lv_obj_has_flag(screens.pause_notice, LV_OBJ_FLAG_HIDDEN))) {
+        return failed(failure, "A countdown is shown when no time counts.", code + 3);
+    }
+    set_count(&state.assistance_remaining_seconds, 120, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+    notice_text(text, sizeof(text), "2:00");
+    if (!update() || !label_shown(screens.root, text) || screens.pause_notice != notice) {
+        return failed(failure, "The countdown does not come back.", code + 4);
+    }
+    return 0;
+}
+
+/* A finished run says how many repeats a Continue covered, only when there were some. */
+static int covered_summary(const char **failure, int code)
+{
+    char text[64];
+
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_COVERED_REPEATS), 4);
+    set_count(&state.covered_repeats, 4, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+    if (!update() || !label_shown(screens.root, text)) {
+        return failed(failure, "A finished run does not show its covered repeats.", code);
+    }
+    set_count(&state.covered_repeats, 0, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+    if (!update() || label_shown(screens.root, text) || furnace_hmi_probe_tree_contains(screens.root, "Covered repeats")) {
+        return failed(failure, "A run without covered repeats says so.", code + 1);
+    }
+    set_count(&state.covered_repeats, 4, FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE);
+    if (!update() || label_shown(screens.root, text)) {
+        return failed(failure, "Covered repeats are shown without a value.", code + 2);
+    }
+    return 0;
+}
+
+static int cover_manual(const char **failure)
+{
+    int result;
+
+    /* Manual, paused: the countdown. */
+    manual_status(FURNACE_HMI_RUN_STATE_PAUSED);
+    state.run_id = 7U;
+    if ((result = assistance_countdown(failure, 350)) != 0) {
+        return result;
+    }
+    /* Manual, finished: the covered repeats, not the countdown. */
+    state.assistance_remaining_seconds.validity = FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE;
+    manual_status(FURNACE_HMI_RUN_STATE_COMPLETE);
+    state.run_id = 7U;
+    return covered_summary(failure, 360);
+}
+
+/* The Faults dialog tells what a Continue covered, per entry. */
+static int cover_dialog(const char **failure)
+{
+    char text[128];
+    char used[160];
+    const char *separator = furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_LIST_SEPARATOR);
+
+    faulted_status();
+    state.fault_count = 3U;
+    state.fault_total = 3U;
+    fault_entry(0U, 1U, true, false, false, FURNACE_HMI_FAULT_RECOVERY_RESUME);
+    state.faults[0].covered = true;
+    state.faults[0].covered_repeats = 3U;
+    fault_entry(1U, 2U, false, false, true, FURNACE_HMI_FAULT_RECOVERY_RESUME);
+    state.faults[1].covered_repeats = 2U;
+    state.faults[1].cover_exhaustions = 1U;
+    fault_entry(2U, 7U, false, true, true, FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL);
+    if (!update()) {
+        return failed(failure, "The status was refused.", 370);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULTS_BUTTON_FORMAT), 3U);
+    lv_refr_now(NULL);
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, text));
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN), 3U);
+    if (screens.modal == NULL || !label_shown(screens.modal, text)) {
+        return failed(failure, "A covered entry does not say it was continued, with its repeats.", 371);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_EARLIER), 2U);
+    (void)snprintf(used, sizeof(used), "%s%s%s", text, separator,
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVER_USED_UP));
+    if (!label_shown(screens.modal, used)) {
+        return failed(failure, "An entry with earlier covers and a used-up cover does not say so.", 372);
+    }
+    /* The entry with a cover left says nothing of a used-up cover. */
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN), 3U);
+    (void)snprintf(used, sizeof(used), "%s%s%s", text, separator,
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVER_USED_UP));
+    if (label_shown(screens.modal, used)) {
+        return failed(failure, "An entry with a cover left says it is used up.", 373);
+    }
+    /* The dialog follows a change of the counts. */
+    state.faults[0].cover_exhaustions = 2U;
+    if (!update()) {
+        return failed(failure, "The status was refused.", 374);
+    }
+    if (!label_shown(screens.modal, used)) {
+        return failed(failure, "The Faults dialog does not follow the cover counts.", 375);
+    }
+    /* Neither covered nor earlier covers: no line. */
+    state.faults[0].covered = false;
+    state.faults[0].covered_repeats = 0U;
+    state.faults[0].cover_exhaustions = 0U;
+    state.faults[1].covered_repeats = 0U;
+    state.faults[1].cover_exhaustions = 0U;
+    if (!update() || furnace_hmi_probe_tree_contains(screens.modal, " repeats")) {
+        return failed(failure, "A cover line is shown for an entry never covered.", 376);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE));
+    /* Back to the finished session the next check starts from. */
+    manual_status(FURNACE_HMI_RUN_STATE_COMPLETE);
+    state.run_id = 7U;
+    state.fault_count = 0U;
+    state.fault_total = 0U;
+    (void)update();
+    return 0;
+}
+
+/* A program run on Running: the countdown while paused, the covered repeats when it ended. */
+static int cover_running(const char **failure)
+{
+    int result;
+    char text[160];
+
+    controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_PAUSED, false);
+    set_count(&state.assistance_remaining_seconds, 299, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The operator screens could not be created.", 380);
+    }
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
+        furnace_hmi_operator_screens_destroy(&screens);
+        return failed(failure, "A paused program run is not on Running.", 381);
+    }
+    /* Already counting when the screens are created: shown at once, before any observation. */
+    notice_text(text, sizeof(text), "4:59");
+    if (!label_shown(screens.root, text)) {
+        furnace_hmi_operator_screens_destroy(&screens);
+        return failed(failure, "A countdown running at creation is not shown.", 396);
+    }
+    result = assistance_countdown(failure, 382);
+    if (result == 0) {
+        state.assistance_remaining_seconds.validity = FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE;
+        controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_COMPLETE, false);
+        state.run_phase = FURNACE_HMI_RUN_PHASE_COOLING;
+        result = covered_summary(failure, 390);
+    }
+    if (result == 0) {
+        /* A run still going does not summarise. */
+        controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_RUNNING, false);
+        set_count(&state.covered_repeats, 4, FURNACE_HMI_VALUE_VALIDITY_CURRENT);
+        if (!update() || furnace_hmi_probe_tree_contains(screens.root, "Covered repeats: 4") ||
+            (screens.covered_notice != NULL && !lv_obj_has_flag(screens.covered_notice, LV_OBJ_FLAG_HIDDEN))) {
+            result = failed(failure, "A run still going shows a summary.", 395);
+        }
+    }
+    furnace_hmi_operator_screens_destroy(&screens);
+    return result;
+}
+
 /* Home after the run: a banner opens the Faults dialog. */
 static int fault_banner(const char **failure)
 {
@@ -951,10 +1163,14 @@ int furnace_hmi_operator_fault_check(lv_display_t *display, const char **failure
         furnace_hmi_operator_screens_destroy(&screens);
         return failed(failure, "Manual uses up its button slots.", 343);
     }
-    if ((result = fault_commands(failure)) == 0 && (result = decision_commands(failure)) == 0) {
+    if ((result = fault_commands(failure)) == 0 && (result = decision_commands(failure)) == 0 &&
+        (result = cover_manual(failure)) == 0 && (result = cover_dialog(failure)) == 0) {
         result = fault_banner(failure);
     }
     furnace_hmi_operator_screens_destroy(&screens);
+    if (result == 0) {
+        result = cover_running(failure);
+    }
 
     /* On Running, held by the controller, the Faults dialog stays open as the run moves (review F5). */
     if (result == 0) {

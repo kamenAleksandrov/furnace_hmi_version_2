@@ -95,11 +95,16 @@ python tools\run_ui_lab.py --scenario overtemperature
 python tools\run_ui_lab.py --scenario heating-slow
 python tools\run_ui_lab.py --scenario sensor-fault
 python tools\run_ui_lab.py --scenario power-loss
+python tools\run_ui_lab.py --scenario measurement-lost
+python tools\run_ui_lab.py --scenario covered
 ```
 
 The fault scenarios (`fault`, `overtemperature`, `heating-slow`,
 `sensor-fault`, `power-loss`) open with the controller alert; close it to
 reach the page underneath.
+
+`measurement-lost` is a paused run counting its assistance time down; `covered` is a run in its
+final cooling whose Faults dialog shows the cover counts (WI-E15, WI-F03).
 
 Use `check` to build and test without opening a window:
 

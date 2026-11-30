@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1076 of 1076 strings; missing entries are NULL and fall back to English. */
+/* en: 1081 of 1081 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -128,6 +128,11 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_ACKNOWLEDGE] = "Acknowledge",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RECOVER] = "Recover",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RESET_EXTERNAL] = "Reset at the protection device; software cannot clear it.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN] = "Continued for this run \xC2\xB7 %u repeats covered",
+    [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_EARLIER] = "%u repeats were covered",
+    [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVER_USED_UP] = "cover used up",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_ASSISTANCE_NOTICE] = "Measurement lost \xE2\x80\x94 the run ends in %s unless the measurement returns",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RUN_COVERED_REPEATS] = "Covered repeats: %d",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_TITLE_FORMAT] = "Controller fault %u",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_1] = "Temperature measurement invalid",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_2] = "Temperature measurement out of date",

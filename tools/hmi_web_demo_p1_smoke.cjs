@@ -105,10 +105,10 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await waitFor('!document.getElementById("demo-intro")');
     // One development note, in the page footer below the HMI; the bar pill says Work in progress.
     assert.strictEqual(await evaluate('(()=>{const w=document.querySelectorAll(".dev-watermark");return w.length===1&&!!w[0].closest(".demo-foot")&&/Software in development/.test(w[0].textContent)&&document.querySelector(".live-pill").textContent==="Work in progress"})()'), true);
-    // Demo page: website bar, one control panel with its sections, seven scenarios (no Door opened).
+    // Demo page: website bar, one control panel with its sections, nine scenarios (no Door opened).
     assert.deepStrictEqual(await evaluate('[...document.querySelectorAll(\'.site-actions a\')].map(a => a.href)'), ['https://telamorph.com/industrial.html', 'https://telamorph.com/contact.html?type=industrial']);
     assert.strictEqual(await evaluate('[...document.querySelectorAll(\'.panel-heading\')].map(h => h.textContent).join(\'|\')'), 'Screen|Playback|Scenarios|On-screen keyboards|Program library');
-    assert.strictEqual(await evaluate('document.querySelectorAll(\'.scenario-item\').length'), 7);
+    assert.strictEqual(await evaluate('document.querySelectorAll(\'.scenario-item\').length'), 9);
     assert.strictEqual(await evaluate('!document.querySelector("[data-scenario=door-open]")'), true);
     assert.strictEqual(await evaluate('document.querySelector(\'#demo-speed [aria-pressed="true"]\').dataset.value'), '300');
     assert.strictEqual(await evaluate('document.getElementById(\'next-stage\').disabled && !document.getElementById(\'start-example\').hidden'), true);
@@ -536,6 +536,31 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('(()=>{const b=[...document.querySelectorAll("#content button")].map(x=>x.textContent);return !b.includes("Pause")&&!b.includes("Resume")})()'), true);
     await evaluate('[...document.querySelectorAll("#message-actions button")].find(b=>b.textContent==="Continue").click()');
     assert.strictEqual(await evaluate('demoDecision===null&&!document.getElementById("message").open'), true);
+
+    // WI-E15 (wire 0.17, owner 2026-11-30): a run paused by a lost measurement counts its assistance time down.
+    await evaluate('playScenario(\'measurement-lost\')');
+    await waitFor('!!demoRun && demoRun.assistance != null', 90);
+    const lostText = /^Measurement lost — the run ends in [0-9]:[0-9]{2} unless the measurement returns$/;
+    assert.match(await evaluate('document.querySelector(".pause-notice").textContent'), lostText);
+    const lostFirst = await evaluate('document.querySelector(".pause-notice").textContent');
+    await waitFor('document.querySelector(".pause-notice").textContent !== ' + JSON.stringify(lostFirst), 30);
+    assert.match(await evaluate('document.querySelector(".pause-notice").textContent'), lostText);
+    // Without the link the time is unknown, not live.
+    assert.strictEqual(await evaluate('(()=>{demoLinkLost=true;const text=assistanceText();demoLinkLost=false;return text})()'),
+                       'Measurement lost — the run ends in Unknown unless the measurement returns');
+    await evaluate('stopScenario();[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Resume").click()');
+    assert.strictEqual(await evaluate('demoRun.assistance===null&&!document.querySelector(".pause-notice")'), true);
+    await evaluate('resetDemoState();render()');
+    // WI-F03: a finished run says how many repeats a Continue covered, and the Faults dialog counts them per entry.
+    await evaluate('playScenario(\'covered\')');
+    await waitFor('!!demoRun && demoRun.phase === \'cooling\'', 120);
+    assert.strictEqual(await evaluate('document.querySelector(".covered-notice").textContent'), 'Covered repeats: 3');
+    await evaluate('stopScenario();[...document.querySelectorAll("#content button")].find(b=>b.textContent.startsWith("Faults")).click()');
+    assert.deepStrictEqual(await evaluate('[...document.querySelectorAll(".fault-row small")].map(x=>x.textContent)'), [
+      'Cleared, acknowledged', 'Continued for this run · 3 repeats covered, cover used up',
+      'Cleared, latched, acknowledged', '2 repeats were covered']);
+    await evaluate('document.getElementById("message").close()');
+    await evaluate('resetDemoState();render()');
 
     await evaluate('playScenario(\'link-lost\')');
     await waitFor('demoLinkLost', 90);
