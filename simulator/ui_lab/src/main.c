@@ -653,16 +653,18 @@ static int run_cyrillic_capture(lv_display_t *display, ui_lab_context_t *context
     static const char *const typed[] = { "\320\267", "\320\277", "\320\270", "\321\207", "\320\260", "\320\275", "\320\265" };
 
     if (!context->explorer.keyboard_cyrillic_enabled) { return 0; }
-    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_RUNNING_NORMAL);
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
     if (!render_scenario(context)) { return 3; }
     fill_program_library(context);
     (void)snprintf(context->explorer.program_name_overrides[0], FURNACE_HMI_OPERATOR_NAME_CAPACITY, "%s", name);
+    if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAMS) ||
+        capture_frame(display, context, directory, "cyrillic-programs")) { return 6; }
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_RUNNING_NORMAL);
+    if (!render_scenario(context)) { return 3; }
     furnace_hmi_dashboard_state_t state = context->explorer.observation;
     (void)snprintf(state.program_name, sizeof(state.program_name), "%s", name);
     ++state.program_id;
     if (!furnace_hmi_operator_screens_update(&context->explorer, &state) ||
-        !furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAMS) ||
-        capture_frame(display, context, directory, "cyrillic-programs") ||
         !furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_RUNNING) ||
         capture_frame(display, context, directory, "cyrillic-running")) { return 6; }
 
