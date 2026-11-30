@@ -24,7 +24,7 @@ Usage:
 
 Cyrillic (WI-H10): Tomorrow has no Cyrillic, so every Tomorrow HMI font names a
 Tektur HMI font as its LVGL fallback (static instances of the variable Tektur,
-SIL OFL 1.1, subset to U+040D, U+0410-044F and U+045D) generated at the size whose cap height
+SIL OFL 1.1, subset to U+0400-045F) generated at the size whose cap height
 equals Tomorrow's; the web demo declares the same faces under the family
 "Tomorrow HMI" with a unicode-range and size-adjust, so both fall back alike.
 
@@ -68,13 +68,13 @@ TEKTUR_UPSTREAM = "Tektur[wdth,wght].ttf"
 TEKTUR_LICENCE = "OFL-Tektur.txt"
 TEKTUR_WEIGHTS = {"regular": ("TekturHMI-Medium.ttf", 500, "Medium"),
                   "semibold": ("TekturHMI-SemiBold.ttf", 600, "SemiBold")}
-# Only what Bulgarian names and the BDS keyboard need: А..я (U+0410-044F, which
-# includes Э э and Ы ы of the layout) and Ѝ ѝ. A third fewer glyphs than the
-# whole block, to keep the generated fonts small (flash budget of the HMI
-# board is still open, SD-05).
-CYRILLIC_UNICODES = [0x040D, *range(0x0410, 0x0450), 0x045D]
-CYRILLIC_RANGES = "0x40D,0x410-0x44F,0x45D"
-CYRILLIC_UNICODE_RANGE = "U+040D,U+0410-044F,U+045D"
+# The whole modern Cyrillic block (Bulgarian, Russian, Ukrainian, Serbian,
+# Macedonian, Belarusian). The owner sized the HMI board at 16 MB of flash
+# (2026-11-30), so the full block costs nothing worth saving.
+CYRILLIC_FIRST, CYRILLIC_LAST = 0x0400, 0x045F
+CYRILLIC_UNICODES = list(range(CYRILLIC_FIRST, CYRILLIC_LAST + 1))
+CYRILLIC_RANGES = f"0x{CYRILLIC_FIRST:X}-0x{CYRILLIC_LAST:X}"
+CYRILLIC_UNICODE_RANGE = f"U+{CYRILLIC_FIRST:04X}-{CYRILLIC_LAST:04X}"
 # Our change to the Tektur HMI cut (OFL permits modification of the renamed
 # font): upstream's grave on Ѝ/ѝ is a flat wedge that reads as the breve of
 # Й/й at panel sizes, so Ѝ/ѝ get a steeper, taller grave (font units, 1000/em).
@@ -216,7 +216,7 @@ def clear_grave(font) -> None:
 
 def import_tektur(folder: Path) -> None:
     """Static Cyrillic instances of the variable Tektur: lv_font_conv cannot use
-    variable fonts, so pin wght (500 / 600) and wdth 100, subset to U+040D, U+0410-044F and U+045D
+    variable fonts, so pin wght (500 / 600) and wdth 100, subset to U+0400-045F
     and rename the family (upstream declares no Reserved Font Name)."""
     from fontTools import subset
     from fontTools.ttLib import TTFont
@@ -299,7 +299,7 @@ def header_text() -> str:
     lines += [
         "",
         "/* Tektur HMI, static instances of Tektur (SIL Open Font License 1.1, see",
-        " * fonts/OFL-Tektur.txt) for Cyrillic U+040D, U+0410-044F and U+045D: the LVGL fallback of the",
+        " * fonts/OFL-Tektur.txt) for Cyrillic U+0400-045F: the LVGL fallback of the",
         " * Tomorrow HMI font of the same role and size, cap height matched. */",
     ]
     for weight, sizes in FACES.items():

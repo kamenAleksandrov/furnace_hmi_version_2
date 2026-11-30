@@ -257,10 +257,12 @@ section sign...), which program names do not need.
 **Deviation to review:** xkb gives the key `<AC01>` shifted `ѝ`; the layout uses `Ь` there (its upper
 case) and `Ѝ` only on the extra key, as the brief says.
 
-**Cost (measured, host MinGW objects, text+data):** the 24 Tektur fonts add 278,880 bytes
-(272 KiB); per font 4.6 KB (12 px) to 53 KB (semibold 48). **Over the 150 KB report threshold; the
-owner decides.** Fonts used only for numbers and time (regular 23, regular 36, semibold 26, semibold
-48; by inspection of `operator_screens.c`, not proven for every call) hold 111,104 bytes of it.
+**Cost (measured, host MinGW objects, text+data):** the 24 Tektur fonts add 279,296 bytes
+(273 KiB, the whole block U+0400-045F); per font 4.6 KB (12 px) to 53 KB (semibold 48).
+**Owner decision 2026-11-30:** the HMI board has 16 MB of flash, enough for the image, its own images
+and the full Cyrillic block, so the whole block stays (Russian, Ukrainian, Serbian and Macedonian
+names draw too) and the number-only sizes keep their fallback. A Bulgarian-only subset (66 glyphs)
+measured 195,840 bytes, if the budget ever tightens. The grave of Ѝ/ѝ is our own (fonts README).
 
 **Evidence:** `cyrillic_checks` in `furnace_hmi_operator_library_command_check` (switch key only when
 enabled; typed UTF-8 of "Българскиѝ Ѝ"-type input; 31 characters in 62 bytes, counted by
