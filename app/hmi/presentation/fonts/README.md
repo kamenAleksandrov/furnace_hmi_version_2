@@ -41,7 +41,7 @@ Made by `tools/build_fonts.py --import-tomorrow`:
 ## Cyrillic: Tektur HMI (WI-H10)
 
 Tomorrow has no Cyrillic. By the owner's decision of 2026-11-30 the Cyrillic glyphs
-(U+0400-045F) come from **Tektur** as a *fallback* beside Tomorrow HMI, which stays the face
+(U+040D, U+0410-044F and U+045D) come from **Tektur** as a *fallback* beside Tomorrow HMI, which stays the face
 for Latin, digits and symbols. Tektur is licensed under the SIL OFL 1.1 as well
 ([OFL-Tektur.txt](OFL-Tektur.txt), copied from the upstream release; no Reserved Font Name, so
 renaming is allowed). The conditions are as for Tomorrow above; in addition, **nothing on the
@@ -53,7 +53,11 @@ Made by `tools/build_fonts.py --import-tektur`:
 - **Static instances.** `lv_font_conv` cannot use variable fonts, so the upstream variable
   `Tektur[wdth,wght].ttf` is pinned with `fontTools.varLib.instancer` at wdth 100 and wght **500**
   (pairs with Tomorrow Medium, body text) and **600** (pairs with SemiBold).
-- **Subset** to Cyrillic U+0400-045F, kerning kept; **family renamed** "Tektur HMI".
+- **Subset** to Cyrillic U+040D, U+0410-044F and U+045D, kerning kept; **family renamed** "Tektur HMI".
+  Only Bulgarian names and the BDS keyboard need these 66 glyphs (the whole block has 96).
+- **Clearer grave on Ѝ/ѝ.** Upstream's grave is a flat wedge that reads as the breve of Й/й at
+  panel sizes, so ѝ looked like й. Ѝ/ѝ get our own steeper, taller grave (`GRAVE_OUTLINE` in the
+  generator, glyph `gravecomb.hmi`); every other glyph is upstream's.
 - **Size factor.** Tomorrow's cap height is 737/1000 em, Tektur's 700/1000 em, so a Tektur font
   is generated at the Tomorrow size x 737/700 = 1.0529, rounded to whole pixels (12 -> 13,
   16 -> 17, 24 -> 25). The generator reads both `OS/2.sCapHeight` values; nothing is typed in.
@@ -61,7 +65,7 @@ Made by `tools/build_fonts.py --import-tektur`:
 - **Fallback.** Each `furnace_hmi_font_<role>_<size>` names `furnace_hmi_font_tektur_<role>_<size>`
   as its LVGL `fallback` (written by the generator, never by hand), so every label that draws
   Latin also draws Cyrillic. The web demo declares the same two faces under the family
-  "Tomorrow HMI" with `unicode-range: U+0400-045F` and `size-adjust` 105.3 %.
+  "Tomorrow HMI" with `unicode-range: U+040D,U+0410-044F,U+045D` and `size-adjust` 105.3 %.
 - **Flash.** Cost of the Tektur fonts in the image: see the Phase 21 plan, WI-H10.
 
 ## Layout

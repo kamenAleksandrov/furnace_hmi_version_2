@@ -38,7 +38,7 @@ LV_FONT_DECLARE(furnace_hmi_font_semibold_26)
 LV_FONT_DECLARE(furnace_hmi_font_semibold_48)
 
 /* Tektur HMI, static instances of Tektur (SIL Open Font License 1.1, see
- * fonts/OFL-Tektur.txt) for Cyrillic U+0400-045F: the LVGL fallback of the
+ * fonts/OFL-Tektur.txt) for Cyrillic U+040D, U+0410-044F and U+045D: the LVGL fallback of the
  * Tomorrow HMI font of the same role and size, cap height matched. */
 LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_12)
 LV_FONT_DECLARE(furnace_hmi_font_tektur_regular_13)

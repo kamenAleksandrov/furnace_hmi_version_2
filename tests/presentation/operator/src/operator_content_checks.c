@@ -1688,10 +1688,14 @@ static int cyrillic_checks(const char **failure)
         return failed(failure, "Typing Cyrillic does not give the UTF-8 name, or the counter counts bytes.", 806);
     }
 
-    /* Every Cyrillic key is drawn by the font in use (Tomorrow HMI with its Tektur fallback). */
+    /*
+     * Every Cyrillic letter of Bulgarian names and the BDS layout is drawn by the font in use
+     * (Tomorrow HMI with its Tektur fallback): А..я (U+0410-044F) and Ѝ ѝ (U+040D, U+045D).
+     */
     const lv_font_t *font = lv_obj_get_style_text_font(lv_textarea_get_label(screens.keyboard_input), LV_PART_MAIN);
-    for (uint32_t code = 0x400U; code <= 0x45FU; ++code) {
-        if (!glyph_drawn(font, code)) {
+    for (uint32_t code = 0x40DU; code <= 0x45DU; ++code) {
+        const bool supported = code == 0x40DU || code == 0x45DU || (code >= 0x410U && code <= 0x44FU);
+        if (supported && !glyph_drawn(font, code)) {
             return failed(failure, "A Cyrillic character has no glyph.", 807);
         }
     }

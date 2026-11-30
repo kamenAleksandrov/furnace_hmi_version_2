@@ -24,7 +24,7 @@ Usage:
 
 Cyrillic (WI-H10): Tomorrow has no Cyrillic, so every Tomorrow HMI font names a
 Tektur HMI font as its LVGL fallback (static instances of the variable Tektur,
-SIL OFL 1.1, subset to U+0400-045F) generated at the size whose cap height
+SIL OFL 1.1, subset to U+040D, U+0410-044F and U+045D) generated at the size whose cap height
 equals Tomorrow's; the web demo declares the same faces under the family
 "Tomorrow HMI" with a unicode-range and size-adjust, so both fall back alike.
 
@@ -68,9 +68,19 @@ TEKTUR_UPSTREAM = "Tektur[wdth,wght].ttf"
 TEKTUR_LICENCE = "OFL-Tektur.txt"
 TEKTUR_WEIGHTS = {"regular": ("TekturHMI-Medium.ttf", 500, "Medium"),
                   "semibold": ("TekturHMI-SemiBold.ttf", 600, "SemiBold")}
-CYRILLIC_FIRST, CYRILLIC_LAST = 0x0400, 0x045F
-CYRILLIC_RANGES = f"0x{CYRILLIC_FIRST:X}-0x{CYRILLIC_LAST:X}"
-CYRILLIC_UNICODES = list(range(CYRILLIC_FIRST, CYRILLIC_LAST + 1))
+# Only what Bulgarian names and the BDS keyboard need: А..я (U+0410-044F, which
+# includes Э э and Ы ы of the layout) and Ѝ ѝ. A third fewer glyphs than the
+# whole block, to keep the generated fonts small (flash budget of the HMI
+# board is still open, SD-05).
+CYRILLIC_UNICODES = [0x040D, *range(0x0410, 0x0450), 0x045D]
+CYRILLIC_RANGES = "0x40D,0x410-0x44F,0x45D"
+CYRILLIC_UNICODE_RANGE = "U+040D,U+0410-044F,U+045D"
+# Our change to the Tektur HMI cut (OFL permits modification of the renamed
+# font): upstream's grave on Ѝ/ѝ is a flat wedge that reads as the breve of
+# Й/й at panel sizes, so Ѝ/ѝ get a steeper, taller grave (font units, 1000/em).
+GRAVE_GLYPH = "gravecomb.hmi"
+GRAVE_OUTLINE = ((70, 632), (-30, 632), (-110, 800), (-10, 800))
+GRAVE_USERS = ("uni045D", "uni040D")
 # Every character the HMI can draw (Latin face plus the Cyrillic fallback).
 GLYPHS = [*UNICODES, *CYRILLIC_UNICODES]
 
@@ -179,9 +189,34 @@ def import_tomorrow(folder: Path) -> None:
         print(f"imported {file_name}")
 
 
+def clear_grave(font) -> None:
+    """Give Ѝ/ѝ the steeper grave of GRAVE_OUTLINE so they never read as Й/й."""
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    pen = TTGlyphPen(None)
+    pen.moveTo(GRAVE_OUTLINE[0])
+    for point in GRAVE_OUTLINE[1:]:
+        pen.lineTo(point)
+    pen.closePath()
+    glyf = font["glyf"]
+    order = font.getGlyphOrder() + [GRAVE_GLYPH]
+    font.setGlyphOrder(order)
+    glyf.glyphOrder = order
+    glyf[GRAVE_GLYPH] = pen.glyph()
+    font["hmtx"][GRAVE_GLYPH] = (0, min(x for x, _ in GRAVE_OUTLINE))
+    for user in GRAVE_USERS:
+        replaced = 0
+        for component in glyf[user].components:
+            if component.glyphName == "gravecomb":
+                component.glyphName = GRAVE_GLYPH
+                replaced += 1
+        if replaced != 1:
+            raise SystemExit(f"{user}: expected one gravecomb component, found {replaced}")
+
+
 def import_tektur(folder: Path) -> None:
     """Static Cyrillic instances of the variable Tektur: lv_font_conv cannot use
-    variable fonts, so pin wght (500 / 600) and wdth 100, subset to U+0400-045F
+    variable fonts, so pin wght (500 / 600) and wdth 100, subset to U+040D, U+0410-044F and U+045D
     and rename the family (upstream declares no Reserved Font Name)."""
     from fontTools import subset
     from fontTools.ttLib import TTFont
@@ -193,6 +228,7 @@ def import_tektur(folder: Path) -> None:
     for file_name, wght, style in TEKTUR_WEIGHTS.values():
         font = instancer.instantiateVariableFont(
             TTFont(folder / TEKTUR_UPSTREAM), {"wght": wght, "wdth": 100})
+        clear_grave(font)
         options = subset.Options()
         options.layout_features = ["kern"]
         options.name_IDs = ["*"]
@@ -263,7 +299,7 @@ def header_text() -> str:
     lines += [
         "",
         "/* Tektur HMI, static instances of Tektur (SIL Open Font License 1.1, see",
-        " * fonts/OFL-Tektur.txt) for Cyrillic U+0400-045F: the LVGL fallback of the",
+        " * fonts/OFL-Tektur.txt) for Cyrillic U+040D, U+0410-044F and U+045D: the LVGL fallback of the",
         " * Tomorrow HMI font of the same role and size, cap height matched. */",
     ]
     for weight, sizes in FACES.items():
@@ -297,7 +333,7 @@ def web_block() -> str:
         rules.append(
             f"@font-face{{font-family:'{FAMILY}';font-style:normal;"
             f"font-weight:{WEIGHTS[weight][1]};font-display:block;"
-            f"unicode-range:U+{CYRILLIC_FIRST:04X}-{CYRILLIC_LAST:04X};size-adjust:{adjust:.2f}%;"
+            f"unicode-range:{CYRILLIC_UNICODE_RANGE};size-adjust:{adjust:.2f}%;"
             f"src:url(data:font/woff2;base64,{woff2(file_name)}) format('woff2')}}"
         )
     rules.append(WEB_END)
