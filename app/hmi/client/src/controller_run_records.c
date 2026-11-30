@@ -55,9 +55,15 @@ void furnace_hmi_run_records_discard(furnace_hmi_controller_run_reader_t *r)
 {
     const uint32_t retries = r->records.retries;
     const uint32_t generation = r->generation;
+    /*
+     * A listing asked for, or in progress, is listed again in the new session. An opened record
+     * is not: it was chosen from the listing that goes.
+     */
+    const bool list_wanted = r->list_wanted || r->step == STEP_LIST;
 
     furnace_hmi_run_records_init(r);
     r->records.retries = retries;
+    r->list_wanted = list_wanted;
     r->generation = generation + 1U;
 }
 

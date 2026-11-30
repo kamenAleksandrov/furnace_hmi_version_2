@@ -57,11 +57,19 @@ void furnace_hmi_diagnostics_discard(furnace_hmi_controller_diagnostics_t *d)
     const uint32_t history_retries = d->history.retries;
     const uint32_t config_retries = d->recording.retries;
     const uint32_t generation = d->generation;
+    /*
+     * A read asked for, or in flight, is read again in the new session: the screen that asked
+     * is still waiting for it (found by the WI-H13 workflow, a read asked before the first session).
+     */
+    const bool history_wanted = d->history_wanted || d->history_step != HISTORY_IDLE;
+    const bool config_wanted = d->config_wanted || d->config_pending;
 
     furnace_hmi_diagnostics_init(d);
     d->health.retries = health_retries;
     d->history.retries = history_retries;
     d->recording.retries = config_retries;
+    d->history_wanted = history_wanted;
+    d->config_wanted = config_wanted;
     d->generation = generation + 1U;
 }
 

@@ -3985,9 +3985,59 @@ static void run_record_not_found(void)
     end();
 }
 
+
+/*
+ * Found by the end-to-end workflow (WI-H13-b1): a read asked for before the first controller
+ * session is known survives that session's start, which discards everything read before.
+ */
+static void reads_asked_before_the_first_session(void)
+{
+    begin("reads asked before the first controller session");
+    script_records(1U, 4U, 1U, 30000U, 1U);
+    EXPECT(!furnace_hmi_controller_client_read_diag_config(&fx.client), "not current yet");
+    EXPECT(!furnace_hmi_controller_client_read_run_records(&fx.client), "not current yet");
+    EXPECT(!furnace_hmi_controller_client_read_history(&fx.client), "not current yet");
+    advance(100U);
+    EXPECT(fx.config_sent == 0U && fx.runs_sent == 0U && fx.history_sent == 0U, "nothing sent before the session");
+    status_sequence = 10U;
+    synchronize(SESSION_A, status_sequence);
+    advance(10U);
+    EXPECT(fx.config_sent == 1U, "the recording settings are read once current");
+    EXPECT(fx.runs_sent == 1U && fx.last_run_type == FURNACE_WIRE_MSG_RUN_RECORD_REQUEST,
+           "the run records are listed once current");
+    EXPECT(fx.history_sent == 1U, "the history is read once current");
+    end();
+}
+
+/* A read in flight when another controller session starts is asked again in the new one. */
+static void reads_in_flight_across_a_new_session(void)
+{
+    begin_diagnostics("reads in flight across a new controller session");
+    script_records(1U, 4U, 1U, 30000U, 1U);
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    EXPECT(fx.config_sent == 1U && fx.runs_sent == 1U, "both sent");
+    send_hello_ack(HELLO_OK, SESSION_B);
+    send_capabilities(0U, SESSION_B);
+    advance(10U);
+    EXPECT(!recording()->valid && run_records()->state == FURNACE_HMI_RUN_READ_NONE,
+           "the new session discards what was read");
+    status_sequence = 20U;
+    send_status(status_sequence, 1234, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_B);
+    send_fault_list(obs()->snapshot_request_id, status_sequence, 0U, 0U, 0U);
+    send_snapshot_end(obs()->snapshot_request_id, status_sequence, 3U, 5U);
+    advance(10U);
+    EXPECT(obs()->link == FURNACE_HMI_LINK_CONNECTED, "current in the new session");
+    EXPECT(fx.config_sent == 2U && fx.runs_sent == 2U, "both asked again in the new session");
+    end();
+}
+
 int controller_client_tests_run(void)
 {
     failures = 0;
+    reads_asked_before_the_first_session();
+    reads_in_flight_across_a_new_session();
     recording_read_on_request();
     recording_change_applied_and_refused();
     recording_result_held_over_an_older_read();
