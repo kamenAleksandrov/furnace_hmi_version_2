@@ -13,6 +13,7 @@
 #include <furnace_hmi/controller_diagnostics.h>
 #include <furnace_hmi/controller_library.h>
 #include <furnace_hmi/controller_observation.h>
+#include <furnace_hmi/controller_run_records.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -156,8 +157,10 @@ typedef struct {
     /** A change's result came: list again once, also at the same revision (review M3). */
     bool library_relist;
 
-    /** The controller's health and event history (M21-7c). */
+    /** The controller's health and event history (M21-7c) and recording settings (WI-H13). */
     furnace_hmi_controller_diagnostics_t diagnostics;
+    /** The controller's run records (WI-H13). */
+    furnace_hmi_controller_run_reader_t run_records;
 } furnace_hmi_controller_client_t;
 
 /** Start a client: a new client session, no controller known, HELLO due at once. */
@@ -233,8 +236,51 @@ const furnace_hmi_controller_history_t *furnace_hmi_controller_client_history(
     const furnace_hmi_controller_client_t *client
 );
 
-/** Changes whenever the health or the history changes. */
+/** Changes whenever the health, the history or the recording settings change. */
 uint32_t furnace_hmi_controller_client_diagnostics_generation(
+    const furnace_hmi_controller_client_t *client
+);
+
+/**
+ * Read the controller's recording settings (WI-H13, DIAG_CONFIG). A read in progress goes on.
+ * Returns false when the link is not current: the read then starts once it is.
+ */
+bool furnace_hmi_controller_client_read_diag_config(furnace_hmi_controller_client_t *client);
+
+/**
+ * The recording settings as last read, with each stream's change result applied at once
+ * (WI-H13); valid until the next poll.
+ */
+const furnace_hmi_controller_recording_t *furnace_hmi_controller_client_recording(
+    const furnace_hmi_controller_client_t *client
+);
+
+/**
+ * List the controller's run records (WI-H13): every stored summary, newest first, replacing the
+ * listing when the read ends. A read in progress goes on. Returns false when the link is not
+ * current: the read then starts once it is.
+ */
+bool furnace_hmi_controller_client_read_run_records(furnace_hmi_controller_client_t *client);
+
+/**
+ * Open a listed run record by its sequence (WI-H13): its stages and trace are read, after any
+ * listing in progress. Returns false, and does nothing, when the listing does not hold it.
+ */
+bool furnace_hmi_controller_client_open_run_record(furnace_hmi_controller_client_t *client,
+                                                   uint32_t sequence);
+
+/** The newest complete listing (WI-H13); valid until the next poll. */
+const furnace_hmi_controller_run_records_t *furnace_hmi_controller_client_run_records(
+    const furnace_hmi_controller_client_t *client
+);
+
+/** The opened run record (WI-H13); valid until the next poll. */
+const furnace_hmi_controller_run_record_t *furnace_hmi_controller_client_run_record(
+    const furnace_hmi_controller_client_t *client
+);
+
+/** Changes whenever the listing or the opened record changes. */
+uint32_t furnace_hmi_controller_client_run_records_generation(
     const furnace_hmi_controller_client_t *client
 );
 

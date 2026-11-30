@@ -131,6 +131,170 @@ typedef struct {
     uint32_t retries;
 } furnace_hmi_controller_history_t;
 
+/* ---- recording settings (WI-H13; controller interface "Recording configuration") ---------- */
+
+/** Streams one DIAG_CONFIG holds at most (controller interface). */
+#define FURNACE_HMI_CONTROLLER_RECORDING_STREAMS 4U
+/** The controller's streams: the event stream is always on and never adjustable. */
+#define FURNACE_HMI_RECORDING_STREAM_EVENTS 0U
+#define FURNACE_HMI_RECORDING_STREAM_TRACE 1U
+#define FURNACE_HMI_RECORDING_STREAM_HEALTH 2U
+
+/** One telemetry stream's recording in effect and its engineering bounds, as received. */
+typedef struct {
+    uint8_t stream;
+    bool enabled;
+    /** The engineering configuration lets an operator change it (SD-23). */
+    bool operator_adjustable;
+    uint32_t interval_ms;
+    /** The engineering bounds of interval_ms, inclusive. */
+    uint32_t min_ms;
+    uint32_t max_ms;
+} furnace_hmi_controller_recording_stream_t;
+
+/**
+ * The controller's recording settings (DIAG_CONFIG), read on request. A change's result gives a
+ * stream's settings afterwards and replaces them here at once (see the client).
+ */
+typedef struct {
+    /** A DIAG_CONFIG of this controller session was received. */
+    bool valid;
+    /** A read is in progress; the streams are still the previous read's. */
+    bool reading;
+    uint8_t count;
+    furnace_hmi_controller_recording_stream_t streams[FURNACE_HMI_CONTROLLER_RECORDING_STREAMS];
+    /** Reads asked again after no answer; saturating. */
+    uint32_t retries;
+} furnace_hmi_controller_recording_t;
+
+/* ---- run records (WI-H13; controller interface "Run records") ------------------------------- */
+
+/** Summaries the HMI lists at most; the controller keeps 4 (PLACEHOLDER). Provisional HMI value. */
+#define FURNACE_HMI_CONTROLLER_RUN_RECORDS 8U
+/** Stages of one record: every stage a program can have. */
+#define FURNACE_HMI_CONTROLLER_RUN_STAGES 18U
+/** Trace points of one record; the controller's trace size (256, PLACEHOLDER; SD-24). */
+#define FURNACE_HMI_CONTROLLER_TRACE_POINTS 256U
+/** A trace value without a valid sample. */
+#define FURNACE_HMI_TRACE_NO_VALUE INT16_MIN
+/** A record's state: executing, outcome known with the final cooling running, closed. */
+#define FURNACE_HMI_RUN_RECORD_ACTIVE 1U
+#define FURNACE_HMI_RUN_RECORD_ENDED 2U
+#define FURNACE_HMI_RUN_RECORD_CLOSED 3U
+/** The outcome of a run cut by a restart: never resumed (SD-14). */
+#define FURNACE_HMI_RUN_OUTCOME_INTERRUPTED_BY_RESTART 9U
+
+/** A stored run record's summary, as RUN_RECORD gives it; codes as received. */
+typedef struct {
+    uint32_t sequence;
+    uint8_t state;
+    uint32_t run_id;
+    uint8_t session_kind;
+    uint32_t program_id;
+    uint32_t program_revision;
+    /** As it ran, UTF-8, NUL-terminated; empty for Manual. */
+    char program_name[125];
+    uint8_t starting_stage;
+    uint8_t stage_count;
+    uint8_t stage_index;
+    int32_t start_temperature;
+    uint32_t start_boot;
+    uint32_t update_boot;
+    bool start_wall_known;
+    int64_t start_wall_ms;
+    bool update_wall_known;
+    int64_t update_wall_ms;
+    uint64_t run_elapsed_ms;
+    uint64_t running_ms;
+    uint64_t paused_ms;
+    uint64_t accepted_ms;
+    uint8_t outcome;
+    uint8_t termination;
+    uint32_t review_flags;
+    uint32_t pause_reasons;
+    uint8_t cooling;
+    bool cooling_interrupted;
+    uint64_t cooling_ms;
+    uint32_t trace_interval_ms;
+    uint16_t trace_count;
+} furnace_hmi_controller_run_summary_t;
+
+/** One stage's execution record (PROF-16), as RUN_STAGES gives it; times after the Start. */
+typedef struct {
+    uint8_t result;
+    uint8_t kind;
+    uint32_t entered_ms;
+    uint32_t finished_ms;
+    uint32_t nominal_ms;
+    int32_t origin;
+    int32_t target;
+    int32_t entry;
+    uint32_t credited_ms;
+    uint32_t interrupted_ms;
+    uint16_t interruption_count;
+    uint32_t excursion_ms;
+    uint32_t paused_ms;
+    uint32_t holdback_ms;
+    uint16_t holdback_count;
+    int32_t max_lag;
+    int32_t max_overshoot;
+    int32_t max_deviation;
+    uint32_t approach_end_ms;
+    uint32_t undershoot_ms;
+    uint32_t decision_wait_ms;
+    uint16_t decision_count;
+} furnace_hmi_controller_run_stage_t;
+
+/** One trace point: lowest and highest valid temperature in its interval, setpoint at its end. */
+typedef struct {
+    int16_t low;
+    int16_t high;
+    int16_t setpoint;
+} furnace_hmi_controller_trace_point_t;
+
+/** How a run-record read ended. */
+typedef enum {
+    /** Nothing read in this controller session. */
+    FURNACE_HMI_RUN_READ_NONE = 0,
+    FURNACE_HMI_RUN_READ_DONE,
+    /** NOT_FOUND: no such record (any longer). */
+    FURNACE_HMI_RUN_READ_NOT_FOUND,
+    /** UNAVAILABLE: the controller keeps no run records in this start. */
+    FURNACE_HMI_RUN_READ_UNAVAILABLE,
+    /** READ_FAILED, no answer after every attempt, or never consistent. */
+    FURNACE_HMI_RUN_READ_FAILED,
+} furnace_hmi_run_read_state_t;
+
+/** The listing: the stored records' summaries, newest first. Kept until the next read ends. */
+typedef struct {
+    uint8_t state;
+    /** A read is in progress; the summaries are still the previous read's. */
+    bool reading;
+    /** The latest read was stopped by the link; the summaries are an older read's. */
+    bool interrupted;
+    /** Records the controller held at the read; more than count when above the HMI's bound. */
+    uint8_t stored;
+    uint8_t count;
+    furnace_hmi_controller_run_summary_t summaries[FURNACE_HMI_CONTROLLER_RUN_RECORDS];
+    /** Requests asked again after no answer, BUSY or a shifted listing; saturating. */
+    uint32_t retries;
+} furnace_hmi_controller_run_records_t;
+
+/** One opened record: its summary from the listing, its stages and its trace. */
+typedef struct {
+    uint8_t state;
+    /** A read is in progress; nothing below is complete until it ends. */
+    bool reading;
+    bool interrupted;
+    furnace_hmi_controller_run_summary_t summary;
+    uint8_t stage_count;
+    furnace_hmi_controller_run_stage_t stages[FURNACE_HMI_CONTROLLER_RUN_STAGES];
+    /** The trace as read: point i covers i * trace_interval_ms after the Start. */
+    uint32_t trace_interval_ms;
+    uint16_t trace_count;
+    furnace_hmi_controller_trace_point_t trace[FURNACE_HMI_CONTROLLER_TRACE_POINTS];
+} furnace_hmi_controller_run_record_t;
+
 #ifdef __cplusplus
 }
 #endif

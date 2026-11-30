@@ -36,6 +36,8 @@ typedef enum {
     FURNACE_HMI_COMMAND_CLOCK_SET,
     /* WI-H09: "Restart furnace" (CONTROLLER_RESTART). */
     FURNACE_HMI_COMMAND_CONTROLLER_RESTART,
+    /* WI-H13: a telemetry stream's recording (RECORDING_CHANGE; SD-23). */
+    FURNACE_HMI_COMMAND_RECORDING_CHANGE,
     FURNACE_HMI_COMMAND_COUNT,
 } furnace_hmi_command_kind_t;
 
@@ -92,6 +94,13 @@ typedef struct {
     int32_t setting_value;
     /** Clock set: Unix time in ms, UTC (M21-7e). */
     int64_t clock_wall_ms;
+    /**
+     * Recording change (WI-H13): the stream, its enable and its interval, which change together;
+     * to change one, send the other as the controller shows it.
+     */
+    uint8_t recording_stream;
+    bool recording_enabled;
+    uint32_t recording_interval_ms;
 } furnace_hmi_command_t;
 
 /** SETTING_RESULT results (controller interface, Settings). */
@@ -113,6 +122,13 @@ typedef struct {
 #define FURNACE_HMI_RESTART_RESULT_HEATER_NOT_OFF 4U
 #define FURNACE_HMI_RESTART_RESULT_RECORDS_PENDING 5U
 #define FURNACE_HMI_RESTART_RESULT_UNSUPPORTED 6U
+
+/** RECORDING_RESULT results (controller interface, Recording configuration; WI-H13). */
+#define FURNACE_HMI_RECORDING_RESULT_APPLIED 0U
+#define FURNACE_HMI_RECORDING_RESULT_OUT_OF_RANGE 1U
+#define FURNACE_HMI_RECORDING_RESULT_SESSION_ACTIVE 2U
+#define FURNACE_HMI_RECORDING_RESULT_BUSY 3U
+#define FURNACE_HMI_RECORDING_RESULT_ENGINEERING_ONLY 4U
 
 /**
  * The times the controller accepts (interface, Clock; owner O3, a PROVISIONAL firmware fixture):
@@ -199,7 +215,8 @@ typedef struct {
      * PROGRAM_SAVE_RESULT or PROGRAM_DELETE_RESULT result, START_REJECTED reason, or
      * SETTING_RESULT result (APPLIED 0, OUT_OF_RANGE 1, SESSION_ACTIVE 2, BUSY 3), or
      * CLOCK_RESULT result (APPLIED 0, OUT_OF_RANGE 1, SESSION_ACTIVE 2), or
-     * CONTROLLER_RESTART_RESULT result (FURNACE_HMI_RESTART_RESULT_*).
+     * CONTROLLER_RESTART_RESULT result (FURNACE_HMI_RESTART_RESULT_*), or
+     * RECORDING_RESULT result (FURNACE_HMI_RECORDING_RESULT_*).
      */
     uint8_t reason;
     /** RUN_COMMAND_*: pause-reason codes that block a Resume or Continue. */
@@ -227,6 +244,10 @@ typedef struct {
     /** CLOCK_RESULT: the clock in effect afterwards, whatever the result. */
     uint8_t clock_state;
     int64_t clock_wall_ms;
+    /** RECORDING_RESULT: the stream's recording in effect afterwards, whatever the result. */
+    uint8_t recording_stream;
+    bool recording_enabled;
+    uint32_t recording_interval_ms;
 } furnace_hmi_command_outcome_t;
 
 /** The latest command the HMI refused before sending; it never replaces a slot's outcome. */

@@ -46,6 +46,22 @@ void furnace_hmi_diagnostics_on_history_page(furnace_hmi_controller_diagnostics_
                                              const struct furnace_wire_event_history_page *p,
                                              uint32_t now_ms);
 
+/** Ask for the recording settings (WI-H13); a read in progress goes on. */
+void furnace_hmi_diagnostics_request_config(furnace_hmi_controller_diagnostics_t *d);
+
+/**
+ * A DIAG_CONFIG. A stream whose RECORDING_RESULT came less than hold_ms before this read was
+ * asked for keeps the result's settings: the answer may predate the change.
+ */
+void furnace_hmi_diagnostics_on_diag_config(furnace_hmi_controller_diagnostics_t *d,
+                                            const struct furnace_wire_diag_config *c,
+                                            uint32_t hold_ms);
+
+/** A RECORDING_RESULT of this client's change: the stream's settings in effect afterwards. */
+void furnace_hmi_diagnostics_on_recording_result(furnace_hmi_controller_diagnostics_t *d,
+                                                 uint8_t stream, bool enabled,
+                                                 uint32_t interval_ms, uint32_t now_ms);
+
 /** COMMAND_REJECTED of request_id: true when it was a diagnostic read (asked again later). */
 bool furnace_hmi_diagnostics_on_rejected(furnace_hmi_controller_diagnostics_t *d,
                                          uint32_t request_id);

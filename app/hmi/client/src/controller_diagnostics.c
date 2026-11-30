@@ -55,11 +55,13 @@ void furnace_hmi_diagnostics_discard(furnace_hmi_controller_diagnostics_t *d)
 {
     const uint32_t health_retries = d->health.retries;
     const uint32_t history_retries = d->history.retries;
+    const uint32_t config_retries = d->recording.retries;
     const uint32_t generation = d->generation;
 
     furnace_hmi_diagnostics_init(d);
     d->health.retries = health_retries;
     d->history.retries = history_retries;
+    d->recording.retries = config_retries;
     d->generation = generation + 1U;
 }
 
@@ -396,6 +398,103 @@ void furnace_hmi_diagnostics_on_history_page(furnace_hmi_controller_diagnostics_
     history_next_log(d);
 }
 
+/* ---- recording settings (WI-H13) ---------------------------------------------------------- */
+
+void furnace_hmi_diagnostics_request_config(furnace_hmi_controller_diagnostics_t *d)
+{
+    if (!d->config_pending) {
+        d->config_wanted = true;
+    }
+}
+
+/* A read stopped by the link is asked again once it is current. */
+static void config_stop(furnace_hmi_controller_diagnostics_t *d)
+{
+    if (d->config_pending) {
+        d->config_pending = false;
+        d->config_wanted = true;
+        d->recording.reading = false;
+        changed(d);
+    }
+}
+
+static bool config_due(furnace_hmi_controller_diagnostics_t *d, uint32_t now)
+{
+    if (d->config_pending) {
+        if (!elapsed(now, d->config_sent_ms, FURNACE_HMI_CLIENT_SYNC_TIMEOUT_MS)) {
+            return false;
+        }
+        saturating_increment(&d->recording.retries);
+        changed(d);
+        return true;
+    }
+    return d->config_wanted;
+}
+
+void furnace_hmi_diagnostics_on_diag_config(furnace_hmi_controller_diagnostics_t *d,
+                                            const struct furnace_wire_diag_config *c,
+                                            uint32_t hold_ms)
+{
+    furnace_hmi_controller_recording_t *r = &d->recording;
+    uint8_t count = c->streams_count;
+
+    if (!d->config_pending || c->request_id != d->config_request_id) {
+        return; /* superseded, or not ours */
+    }
+    if (count > FURNACE_HMI_CONTROLLER_RECORDING_STREAMS) {
+        count = FURNACE_HMI_CONTROLLER_RECORDING_STREAMS;
+    }
+    d->config_pending = false;
+    r->valid = true;
+    r->reading = false;
+    r->count = count;
+    (void)memset(r->streams, 0, sizeof(r->streams));
+    for (uint8_t i = 0U; i < count; i++) {
+        furnace_hmi_controller_recording_stream_t *s = &r->streams[i];
+        const uint8_t stream = c->streams[i].stream;
+
+        s->stream = stream;
+        s->enabled = c->streams[i].enabled;
+        s->operator_adjustable = c->streams[i].operator_adjustable;
+        s->interval_ms = c->streams[i].interval_ms;
+        s->min_ms = c->streams[i].min_ms;
+        s->max_ms = c->streams[i].max_ms;
+        if (stream >= FURNACE_HMI_CONTROLLER_RECORDING_STREAMS || !d->result_held[stream]) {
+            continue;
+        }
+        /* Signed: a read asked for before the result is negative, so it keeps the result too. */
+        if ((int32_t)(d->config_sent_ms - d->result_ms[stream]) < (int32_t)hold_ms) {
+            s->enabled = d->result_enabled[stream];
+            s->interval_ms = d->result_interval_ms[stream];
+        } else {
+            d->result_held[stream] = false;
+        }
+    }
+    changed(d);
+}
+
+void furnace_hmi_diagnostics_on_recording_result(furnace_hmi_controller_diagnostics_t *d,
+                                                 uint8_t stream, bool enabled,
+                                                 uint32_t interval_ms, uint32_t now_ms)
+{
+    furnace_hmi_controller_recording_t *r = &d->recording;
+
+    if (stream >= FURNACE_HMI_CONTROLLER_RECORDING_STREAMS) {
+        return;
+    }
+    d->result_held[stream] = true;
+    d->result_ms[stream] = now_ms;
+    d->result_enabled[stream] = enabled;
+    d->result_interval_ms[stream] = interval_ms;
+    for (uint8_t i = 0U; i < r->count; i++) {
+        if (r->streams[i].stream == stream) {
+            r->streams[i].enabled = enabled;
+            r->streams[i].interval_ms = interval_ms;
+            changed(d);
+        }
+    }
+}
+
 /* ---- the client's calls ------------------------------------------------------------------- */
 
 bool furnace_hmi_diagnostics_due(furnace_hmi_controller_diagnostics_t *d, uint32_t now_ms,
@@ -404,11 +503,16 @@ bool furnace_hmi_diagnostics_due(furnace_hmi_controller_diagnostics_t *d, uint32
     health_follow(d, now_ms, connected);
     if (!connected) {
         history_stop(d);
+        config_stop(d);
         return false;
     }
     (void)memset(out, 0, sizeof(*out));
     if (health_due(d, now_ms)) {
         out->type = FURNACE_WIRE_MSG_HEALTH_REQUEST;
+        return true;
+    }
+    if (config_due(d, now_ms)) {
+        out->type = FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST;
         return true;
     }
     if (history_due(d, now_ms)) {
@@ -427,6 +531,13 @@ void furnace_hmi_diagnostics_sent(furnace_hmi_controller_diagnostics_t *d,
         d->health_sent_ms = now_ms;
         d->health_pending = true;
         d->health_asked = true;
+    } else if (out->type == FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST) {
+        d->config_request_id = request_id;
+        d->config_sent_ms = now_ms;
+        d->config_pending = true;
+        d->config_wanted = false;
+        d->recording.reading = true;
+        changed(d);
     } else {
         d->history_request_id = request_id;
         d->history_sent_ms = now_ms;
@@ -442,5 +553,6 @@ bool furnace_hmi_diagnostics_on_rejected(furnace_hmi_controller_diagnostics_t *d
         return false;
     }
     return (d->health_pending && request_id == d->health_request_id) ||
+           (d->config_pending && request_id == d->config_request_id) ||
            (d->history_step != HISTORY_IDLE && request_id == d->history_request_id);
 }

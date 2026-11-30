@@ -12,6 +12,7 @@
 #include <furnace_hmi/controller_client.h>
 
 #include "controller_diagnostics.h"
+#include "controller_run_records.h"
 
 /* HELLO_ACK results and COMMAND_REJECTED reasons (controller interface). */
 #define HELLO_OK 0U
@@ -77,6 +78,21 @@ _Static_assert(FURNACE_HMI_CONTROLLER_EVENT_PARAMS ==
                    sizeof(((struct furnace_wire_history_entry *)0)->params) /
                        sizeof(((struct furnace_wire_history_entry *)0)->params[0]),
                "entry parameters as the wire holds them");
+_Static_assert(FURNACE_HMI_CONTROLLER_RECORDING_STREAMS ==
+                   sizeof(((struct furnace_wire_diag_config *)0)->streams) /
+                       sizeof(((struct furnace_wire_diag_config *)0)->streams[0]),
+               "recording streams as the wire holds them");
+_Static_assert(FURNACE_HMI_CONTROLLER_RUN_STAGES_PAGE ==
+                   sizeof(((struct furnace_wire_run_stages *)0)->stages) /
+                       sizeof(((struct furnace_wire_run_stages *)0)->stages[0]),
+               "a stage page as the wire holds it");
+_Static_assert(FURNACE_HMI_CONTROLLER_RUN_TRACE_PAGE ==
+                   sizeof(((struct furnace_wire_run_trace *)0)->points) /
+                       sizeof(((struct furnace_wire_run_trace *)0)->points[0]),
+               "a trace page as the wire holds it");
+_Static_assert(sizeof(((furnace_hmi_controller_run_summary_t *)0)->program_name) ==
+                   sizeof(((struct furnace_wire_run_record *)0)->program_name),
+               "a record's program name fits");
 
 /* Where the library mirror's reading stands (client.library_step). */
 #define LIBRARY_IDLE 0U
@@ -388,6 +404,13 @@ static bool encode_command(furnace_hmi_controller_client_t *c, const furnace_hmi
         m->type = FURNACE_WIRE_MSG_CONTROLLER_RESTART;
         env = &m->u.controller_restart.envelope;
         break;
+    case FURNACE_HMI_COMMAND_RECORDING_CHANGE:
+        m->type = FURNACE_WIRE_MSG_RECORDING_CHANGE;
+        env = &m->u.recording_change.envelope;
+        m->u.recording_change.stream = cmd->recording_stream;
+        m->u.recording_change.enabled = cmd->recording_enabled;
+        m->u.recording_change.interval_ms = cmd->recording_interval_ms;
+        break;
     case FURNACE_HMI_COMMAND_NONE:
     case FURNACE_HMI_COMMAND_COUNT:
     default:
@@ -422,6 +445,9 @@ static void unresolve(furnace_hmi_controller_client_t *c, bool stop,
         /* It may have been applied: the value in effect is read again (M21-7d review). */
         if (o->kind == FURNACE_HMI_COMMAND_SETTING_CHANGE) {
             c->settings_wanted = true;
+        }
+        if (o->kind == FURNACE_HMI_COMMAND_RECORDING_CHANGE) {
+            furnace_hmi_diagnostics_request_config(&c->diagnostics); /* WI-H13 */
         }
         o->state = FURNACE_HMI_COMMAND_UNRESOLVED;
         o->unresolved_cause = cause;
@@ -509,6 +535,8 @@ static furnace_hmi_command_kind_t kind_of_message(uint16_t msg_type)
         return FURNACE_HMI_COMMAND_CLOCK_SET;
     case FURNACE_WIRE_MSG_CONTROLLER_RESTART:
         return FURNACE_HMI_COMMAND_CONTROLLER_RESTART;
+    case FURNACE_WIRE_MSG_RECORDING_CHANGE:
+        return FURNACE_HMI_COMMAND_RECORDING_CHANGE;
     default:
         return FURNACE_HMI_COMMAND_NONE;
     }
@@ -706,6 +734,27 @@ static void on_restart_result(furnace_hmi_controller_client_t *c,
         return;
     }
     complete(c, o, r->result == FURNACE_HMI_RESTART_RESULT_RESTARTING, r->result);
+}
+
+/*
+ * WI-H13: the one answer to RECORDING_CHANGE, with the stream's settings in effect afterwards,
+ * whatever the result; they are shown at once. It must name the stream the change named.
+ */
+static void on_recording_result(furnace_hmi_controller_client_t *c,
+                                const struct furnace_wire_recording_result *r)
+{
+    furnace_hmi_command_outcome_t *o =
+        pending_command(c, r->request_id, FURNACE_HMI_COMMAND_RECORDING_CHANGE);
+
+    if (o == NULL || r->stream != c->command_delivery.command.recording_stream) {
+        return;
+    }
+    o->recording_stream = r->stream;
+    o->recording_enabled = r->enabled;
+    o->recording_interval_ms = r->interval_ms;
+    furnace_hmi_diagnostics_on_recording_result(&c->diagnostics, r->stream, r->enabled,
+                                                r->interval_ms, c->now_ms);
+    complete(c, o, r->result == FURNACE_HMI_RECORDING_RESULT_APPLIED, r->result);
 }
 
 /* The pending Start-transaction command this result answers, of any of the given kinds. */
@@ -1106,6 +1155,7 @@ static void discard_session_data(furnace_hmi_controller_client_t *c)
     o->library_revision = 0U;
     library_discard(c);
     furnace_hmi_diagnostics_discard(&c->diagnostics);
+    furnace_hmi_run_records_discard(&c->run_records);
     changed(c);
 }
 
@@ -1507,7 +1557,8 @@ static void on_command_rejected(furnace_hmi_controller_client_t *c,
     /* A refused library read is asked again after its timeout, like a lost answer. */
     const bool library = (c->library_step != LIBRARY_IDLE) && (r->request_id == c->library_request_id);
     /* Likewise a refused diagnostic read. */
-    const bool diagnostic = furnace_hmi_diagnostics_on_rejected(&c->diagnostics, r->request_id);
+    const bool diagnostic = furnace_hmi_diagnostics_on_rejected(&c->diagnostics, r->request_id) ||
+                            furnace_hmi_run_records_on_rejected(&c->run_records, r->request_id);
     const bool command = command_rejected(c, r->request_id, r->msg_type, r->reason);
 
     if (settings) {
@@ -1866,6 +1917,27 @@ static void on_frame(furnace_hmi_controller_client_t *c, const struct furnace_wi
             furnace_hmi_diagnostics_on_health(&c->diagnostics, &m->u.health, c->now_ms);
         }
         break;
+    case FURNACE_WIRE_MSG_DIAG_CONFIG:
+        c->client_session_confirmed = true;
+        /* DIAG_CONFIG can be a status period old: a newer result holds for two (WI-H13). */
+        furnace_hmi_diagnostics_on_diag_config(&c->diagnostics, &m->u.diag_config,
+                                               2U * c->observation.status_interval_ms);
+        break;
+    case FURNACE_WIRE_MSG_RECORDING_RESULT:
+        on_recording_result(c, &m->u.recording_result);
+        break;
+    case FURNACE_WIRE_MSG_RUN_RECORD:
+        c->client_session_confirmed = true;
+        furnace_hmi_run_records_on_record(&c->run_records, &m->u.run_record);
+        break;
+    case FURNACE_WIRE_MSG_RUN_STAGES:
+        c->client_session_confirmed = true;
+        furnace_hmi_run_records_on_stages(&c->run_records, &m->u.run_stages);
+        break;
+    case FURNACE_WIRE_MSG_RUN_TRACE:
+        c->client_session_confirmed = true;
+        furnace_hmi_run_records_on_trace(&c->run_records, &m->u.run_trace);
+        break;
     case FURNACE_WIRE_MSG_EVENT_HISTORY_PAGE:
         c->client_session_confirmed = true;
         furnace_hmi_diagnostics_on_history_page(&c->diagnostics, &m->u.event_history_page,
@@ -1924,21 +1996,48 @@ static void diagnostics_time(furnace_hmi_controller_client_t *c)
 {
     const bool connected = (c->observation.link == FURNACE_HMI_LINK_CONNECTED);
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         struct furnace_wire_envelope *env;
 
         if (!furnace_hmi_diagnostics_due(&c->diagnostics, c->now_ms, connected, &c->out)) {
             return;
         }
-        env = (c->out.type == FURNACE_WIRE_MSG_HEALTH_REQUEST)
-                  ? &c->out.u.health_request.envelope
-                  : &c->out.u.event_history_request.envelope;
+        if (c->out.type == FURNACE_WIRE_MSG_HEALTH_REQUEST) {
+            env = &c->out.u.health_request.envelope;
+        } else if (c->out.type == FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST) {
+            env = &c->out.u.diag_config_request.envelope;
+        } else {
+            env = &c->out.u.event_history_request.envelope;
+        }
         if (!fill_envelope(c, env)) {
             return; /* a new client session is opening; asked again once connected */
         }
         furnace_hmi_diagnostics_sent(&c->diagnostics, &c->out, env->request_id, c->now_ms);
         send_out(c);
     }
+}
+
+/* The run-record read that is due (WI-H13): one at a time, as the controller answers them. */
+static void run_records_time(furnace_hmi_controller_client_t *c)
+{
+    const bool connected = (c->observation.link == FURNACE_HMI_LINK_CONNECTED);
+    struct furnace_wire_envelope *env;
+
+    if (!furnace_hmi_run_records_due(&c->run_records, c->now_ms, connected, &c->out)) {
+        return;
+    }
+    if (c->out.type == FURNACE_WIRE_MSG_RUN_RECORD_REQUEST) {
+        env = &c->out.u.run_record_request.envelope;
+    } else if (c->out.type == FURNACE_WIRE_MSG_RUN_STAGES_REQUEST) {
+        env = &c->out.u.run_stages_request.envelope;
+    } else {
+        env = &c->out.u.run_trace_request.envelope;
+    }
+    if (!fill_envelope(c, env)) {
+        return; /* a new client session is opening; asked again once connected */
+    }
+    furnace_hmi_run_records_sent(&c->run_records, env->request_id, c->now_ms);
+    send_out(c);
 }
 
 /* ---- time ---------------------------------------------------------------------------------- */
@@ -2088,6 +2187,7 @@ void furnace_hmi_controller_client_poll(furnace_hmi_controller_client_t *client,
     library_time(client);
     settings_time(client);
     diagnostics_time(client);
+    run_records_time(client);
     update_availability(client);
 }
 
@@ -2114,6 +2214,48 @@ uint32_t furnace_hmi_controller_client_diagnostics_generation(
     const furnace_hmi_controller_client_t *client)
 {
     return client->diagnostics.generation;
+}
+
+bool furnace_hmi_controller_client_read_diag_config(furnace_hmi_controller_client_t *client)
+{
+    furnace_hmi_diagnostics_request_config(&client->diagnostics);
+    return client->observation.link == FURNACE_HMI_LINK_CONNECTED;
+}
+
+const furnace_hmi_controller_recording_t *furnace_hmi_controller_client_recording(
+    const furnace_hmi_controller_client_t *client)
+{
+    return &client->diagnostics.recording;
+}
+
+bool furnace_hmi_controller_client_read_run_records(furnace_hmi_controller_client_t *client)
+{
+    furnace_hmi_run_records_request_list(&client->run_records);
+    return client->observation.link == FURNACE_HMI_LINK_CONNECTED;
+}
+
+bool furnace_hmi_controller_client_open_run_record(furnace_hmi_controller_client_t *client,
+                                                   uint32_t sequence)
+{
+    return furnace_hmi_run_records_request_open(&client->run_records, sequence);
+}
+
+const furnace_hmi_controller_run_records_t *furnace_hmi_controller_client_run_records(
+    const furnace_hmi_controller_client_t *client)
+{
+    return &client->run_records.records;
+}
+
+const furnace_hmi_controller_run_record_t *furnace_hmi_controller_client_run_record(
+    const furnace_hmi_controller_client_t *client)
+{
+    return &client->run_records.record;
+}
+
+uint32_t furnace_hmi_controller_client_run_records_generation(
+    const furnace_hmi_controller_client_t *client)
+{
+    return client->run_records.generation;
 }
 
 const furnace_hmi_controller_observation_t *furnace_hmi_controller_client_observation(

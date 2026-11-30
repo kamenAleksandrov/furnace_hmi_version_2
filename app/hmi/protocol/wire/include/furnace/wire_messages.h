@@ -55,6 +55,11 @@ enum furnace_wire_msg_type {
 	FURNACE_WIRE_MSG_PROGRAM_ESTIMATE_REQUEST = 0x0054,
 	FURNACE_WIRE_MSG_HEALTH_REQUEST = 0x0060,
 	FURNACE_WIRE_MSG_EVENT_HISTORY_REQUEST = 0x0061,
+	FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST = 0x0070, /* 0.17 amendment (WI-I09-a) */
+	FURNACE_WIRE_MSG_RECORDING_CHANGE = 0x0071,    /* 0.17 amendment (WI-I09-a) */
+	FURNACE_WIRE_MSG_RUN_RECORD_REQUEST = 0x0072,  /* 0.17 amendment (WI-I09-b) */
+	FURNACE_WIRE_MSG_RUN_STAGES_REQUEST = 0x0073,  /* 0.17 amendment (WI-I09-b) */
+	FURNACE_WIRE_MSG_RUN_TRACE_REQUEST = 0x0074,   /* 0.17 amendment (WI-I09-b) */
 	FURNACE_WIRE_MSG_HELLO_ACK = 0x8001,
 	FURNACE_WIRE_MSG_COMMAND_REJECTED = 0x8002,
 	FURNACE_WIRE_MSG_STATUS = 0x8003,
@@ -84,6 +89,11 @@ enum furnace_wire_msg_type {
 	FURNACE_WIRE_MSG_PROGRAM_ESTIMATE = 0x8054,
 	FURNACE_WIRE_MSG_HEALTH = 0x8060,
 	FURNACE_WIRE_MSG_EVENT_HISTORY_PAGE = 0x8061,
+	FURNACE_WIRE_MSG_DIAG_CONFIG = 0x8070,      /* 0.17 amendment (WI-I09-a) */
+	FURNACE_WIRE_MSG_RECORDING_RESULT = 0x8071, /* 0.17 amendment (WI-I09-a) */
+	FURNACE_WIRE_MSG_RUN_RECORD = 0x8072,       /* 0.17 amendment (WI-I09-b) */
+	FURNACE_WIRE_MSG_RUN_STAGES = 0x8073,       /* 0.17 amendment (WI-I09-b) */
+	FURNACE_WIRE_MSG_RUN_TRACE = 0x8074,        /* 0.17 amendment (WI-I09-b) */
 };
 
 /* The `measured` primitive (wire format §4). Validity 0 is never valid. */
@@ -150,6 +160,49 @@ struct furnace_wire_health_subsystem {
 	uint8_t subsystem;
 	uint8_t state;
 	uint32_t detail;
+};
+
+/* A telemetry stream's recording settings in effect and their engineering bounds (WI-I09-a). */
+struct furnace_wire_recording_stream {
+	uint8_t stream;
+	bool enabled;
+	bool operator_adjustable;
+	uint32_t interval_ms;
+	uint32_t min_ms;
+	uint32_t max_ms;
+};
+
+/* A stage's execution record as the run record keeps it (WI-I09-b; PROF-16). */
+struct furnace_wire_run_stage {
+	uint8_t result;
+	uint8_t kind;
+	uint32_t entered_ms;
+	uint32_t finished_ms;
+	uint32_t nominal_ms;
+	int32_t origin;
+	int32_t target;
+	int32_t entry;
+	uint32_t credited_ms;
+	uint32_t interrupted_ms;
+	uint16_t interruption_count;
+	uint32_t excursion_ms;
+	uint32_t paused_ms;
+	uint32_t holdback_ms;
+	uint16_t holdback_count;
+	int32_t max_lag;
+	int32_t max_overshoot;
+	int32_t max_deviation;
+	uint32_t approach_end_ms;
+	uint32_t undershoot_ms;
+	uint32_t decision_wait_ms;
+	uint16_t decision_count;
+};
+
+/* One point of a run's temperature trace (WI-I09-b; SD-24): INT16_MIN is no value. */
+struct furnace_wire_trace_point {
+	int16_t low;
+	int16_t high;
+	int16_t setpoint;
 };
 
 struct furnace_wire_event_param {
@@ -492,6 +545,39 @@ struct furnace_wire_health_request {
 	struct furnace_wire_envelope envelope;
 };
 
+/* The diagnostic configuration (WI-I09-a): the envelope only. */
+struct furnace_wire_diag_config_request {
+	struct furnace_wire_envelope envelope;
+};
+
+/* An operator's change of a telemetry stream's enable and interval (WI-I09-a, SD-23). */
+struct furnace_wire_recording_change {
+	struct furnace_wire_envelope envelope;
+	uint8_t stream;
+	bool enabled;
+	uint32_t interval_ms;
+};
+
+/* A stored run record's summary, by index, newest first (WI-I09-b). */
+struct furnace_wire_run_record_request {
+	struct furnace_wire_envelope envelope;
+	uint8_t index;
+};
+
+/* A page of a run record's stages, by the record's sequence (0 the newest; WI-I09-b). */
+struct furnace_wire_run_stages_request {
+	struct furnace_wire_envelope envelope;
+	uint32_t sequence;
+	uint8_t first_stage;
+};
+
+/* A page of a run record's temperature trace, by the record's sequence (WI-I09-b). */
+struct furnace_wire_run_trace_request {
+	struct furnace_wire_envelope envelope;
+	uint32_t sequence;
+	uint16_t first_point;
+};
+
 struct furnace_wire_event_history_request {
 	struct furnace_wire_envelope envelope;
 	uint8_t log;
@@ -799,6 +885,79 @@ struct furnace_wire_event_history_page {
 	struct furnace_wire_history_entry entries[12U];
 };
 
+struct furnace_wire_diag_config {
+	uint32_t request_id;
+	uint8_t streams_count;
+	struct furnace_wire_recording_stream streams[4U];
+};
+
+/* The one answer to RECORDING_CHANGE: the settings in effect afterwards (WI-I09-a). */
+struct furnace_wire_recording_result {
+	uint32_t request_id;
+	uint8_t stream;
+	uint8_t result;
+	bool enabled;
+	uint32_t interval_ms;
+};
+
+/* A run record's summary (WI-I09-b): the fields after `records` only when `result` is OK. */
+struct furnace_wire_run_record {
+	uint32_t request_id;
+	uint8_t result;
+	uint8_t records;
+	uint32_t sequence;
+	uint8_t state;
+	uint32_t run_id;
+	uint8_t session_kind;
+	uint32_t program_id;
+	uint32_t program_revision;
+	char program_name[125];
+	uint8_t starting_stage;
+	uint8_t stage_count;
+	uint8_t stage_index;
+	int32_t start_temperature;
+	uint32_t start_boot;
+	uint32_t update_boot;
+	bool start_wall_known;
+	int64_t start_wall_ms;
+	bool update_wall_known;
+	int64_t update_wall_ms;
+	uint64_t run_elapsed_ms;
+	uint64_t running_ms;
+	uint64_t paused_ms;
+	uint64_t accepted_ms;
+	uint8_t outcome;
+	uint8_t termination;
+	uint32_t review_flags;
+	uint32_t pause_reasons;
+	uint8_t cooling;
+	bool cooling_interrupted;
+	uint64_t cooling_ms;
+	uint32_t trace_interval_ms;
+	uint16_t trace_count;
+};
+
+struct furnace_wire_run_stages {
+	uint32_t request_id;
+	uint8_t result;
+	uint32_t sequence;
+	uint8_t stage_count;
+	uint8_t first_stage;
+	uint8_t stages_count;
+	struct furnace_wire_run_stage stages[12U];
+};
+
+struct furnace_wire_run_trace {
+	uint32_t request_id;
+	uint8_t result;
+	uint32_t sequence;
+	uint32_t interval_ms;
+	uint16_t count;
+	uint16_t first_point;
+	uint8_t points_count;
+	struct furnace_wire_trace_point points[128U];
+};
+
 /* One decoded message; type selects the member. */
 struct furnace_wire_message {
 	uint16_t type;
@@ -832,6 +991,11 @@ struct furnace_wire_message {
 		struct furnace_wire_program_estimate_request program_estimate_request;
 		struct furnace_wire_health_request health_request;
 		struct furnace_wire_event_history_request event_history_request;
+		struct furnace_wire_diag_config_request diag_config_request;
+		struct furnace_wire_recording_change recording_change;
+		struct furnace_wire_run_record_request run_record_request;
+		struct furnace_wire_run_stages_request run_stages_request;
+		struct furnace_wire_run_trace_request run_trace_request;
 		struct furnace_wire_hello_ack hello_ack;
 		struct furnace_wire_command_rejected command_rejected;
 		struct furnace_wire_status status;
@@ -861,6 +1025,11 @@ struct furnace_wire_message {
 		struct furnace_wire_program_estimate program_estimate;
 		struct furnace_wire_health health;
 		struct furnace_wire_event_history_page event_history_page;
+		struct furnace_wire_diag_config diag_config;
+		struct furnace_wire_recording_result recording_result;
+		struct furnace_wire_run_record run_record;
+		struct furnace_wire_run_stages run_stages;
+		struct furnace_wire_run_trace run_trace;
 	} u;
 };
 
