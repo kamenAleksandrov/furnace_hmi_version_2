@@ -1781,7 +1781,7 @@ function renderRunning(){
  // Without the link no command can be sent, so Pause and Stop are unavailable.
  const controls=node('div',undefined,'run-controls');
  if(demoRun.stopped){const again=button(controller.pending?'UI_LAB_REQUESTING':'UI_LAB_START_AGAIN',startProgramAgain,'primary');again.disabled=demoLinkLost||!!controller.pending||!programListed(p.id);controls.append(again);}
- else if(!complete&&!fault&&!demoDecision){const pause=button(demoRun.paused?'UI_LAB_RESUME_PREVIEW':'UI_LAB_PAUSE_PREVIEW',()=>{demoRun.paused=!demoRun.paused;demoRun.assistance=null;controllerEvent('UI_LAB_SOURCE_HMI',demoRun.paused?'UI_LAB_EVENT_PAUSE':'UI_LAB_EVENT_RESUME','UI_LAB_EVENT_REQUESTED');logEvent(demoRun.paused?'program-paused':'program-resumed',{name:demoRun.program.name});render();},'pause-action');pause.disabled=demoLinkLost;controls.append(pause);}const stop=button(!fault&&(complete||demoRun.stopped)?'UI_LAB_RETURN_HOME':'UI_LAB_STOP_PREVIEW',fault?stopFaultedRun:demoRun.stopped?leaveFaultedRun:stopDemo,'danger');stop.disabled=demoLinkLost;controls.append(stop);const selectors=node('div',undefined,'selectors');for(const [id,label]of [['graph','UI_LAB_SETTINGS_GRAPH'],['split','UI_LAB_SETTINGS_SPLIT'],['furnace','UI_LAB_SETTINGS_FURNACE']])selectors.append(button(label,()=>{runView=id;render();},runView===id?'selected':''));controls.append(selectors);c.append(controls);
+ else if(!complete&&!cooling&&!fault&&!demoDecision){const pause=button(demoRun.paused?'UI_LAB_RESUME_PREVIEW':'UI_LAB_PAUSE_PREVIEW',()=>{demoRun.paused=!demoRun.paused;demoRun.assistance=null;controllerEvent('UI_LAB_SOURCE_HMI',demoRun.paused?'UI_LAB_EVENT_PAUSE':'UI_LAB_EVENT_RESUME','UI_LAB_EVENT_REQUESTED');logEvent(demoRun.paused?'program-paused':'program-resumed',{name:demoRun.program.name});render();},'pause-action');pause.disabled=demoLinkLost;controls.append(pause);}const stop=button(!fault&&(complete||cooling||demoRun.stopped)?'UI_LAB_RETURN_HOME':'UI_LAB_STOP_PREVIEW',fault?stopFaultedRun:(demoRun.stopped||cooling)?leaveFaultedRun:stopDemo,'danger');stop.disabled=demoLinkLost;controls.append(stop);const selectors=node('div',undefined,'selectors');for(const [id,label]of [['graph','UI_LAB_SETTINGS_GRAPH'],['split','UI_LAB_SETTINGS_SPLIT'],['furnace','UI_LAB_SETTINGS_FURNACE']])selectors.append(button(label,()=>{runView=id;render();},runView===id?'selected':''));controls.append(selectors);c.append(controls);
 }
 function openStageEditor(index){if(demoRun)return;const source=programEditor?programEditor.stages:programCatalogue[selectedProgram].stages;stageSession={id:selectedProgram,index,source:programRoute,origin:mainPage,owner:programEditor?'program-editor':'library',stages:structuredClone(source)};mainPage='stage-edit';render();}
 function currentStage(){return stageSession.stages[stageSession.index];}
@@ -1958,6 +1958,7 @@ const DEMO_SCENARIOS=[
  {id:'sensor-fault',title:'Sensor failure',detail:'Reading turns erratic, then is lost',icon:'pulse',tone:'fault',program:0,at:70,profile:t=>t>54?Math.sin(t*2.3)*(t-54)*.8:0},
  {id:'decision',title:'Quality decision',detail:'Lags behind; Continue or Stop',icon:'pulse',tone:'fault',program:1,at:40,profile:t=>t>20?-Math.min(30,(t-20)*1.5):0},
  {id:'measurement-lost',title:'Measurement lost',detail:'Pauses and counts its assistance time',icon:'thermometer',tone:'fault',program:1,at:40},
+ {id:'manual-measurement-lost',title:'Manual: measurement lost',detail:'A Manual session pauses and counts its assistance time',icon:'thermometer',tone:'fault',manual:true,at:30},
  {id:'covered',title:'Covered repeats',detail:'A Continue covered three repeats; the run completes',icon:'check',tone:'ok',program:1},
  {id:'power-loss',title:'Power loss',detail:'Mains power drops during a run',icon:'power',tone:'fault',program:2,at:50},
  {id:'link-lost',title:'Connection lost',detail:'Display loses, then regains, the controller',icon:'link-off',tone:'link',program:2,at:70}];
@@ -1974,9 +1975,11 @@ function resetDemoState(){
 }
 // The covered scenario: one entry covered for this run with its cover used up, one covered in an earlier run.
 function coverEntries(){demoRun.coveredRepeats=3;demoFaults=[{id:10,source:0,active:false,latched:false,acknowledged:true,continuable:false,covered:true,coveredRepeats:3,coverExhaustions:1},{id:11,source:0,active:false,latched:true,acknowledged:true,continuable:false,coveredRepeats:2,coverExhaustions:0}];}
+// A Manual session as startManual() begins it once the controller accepted (120 °C at 2 °C/min).
+function beginScenarioManual(){demoRun={mode:'manual',target:120,rate:2,elapsed:0,paused:false,phase:'curing',temperature:24,history:[{t:0,v:24}]};manualRun=demoRun;manualStatusNotice='';controller.phase='curing';mainPage='manual-running';}
 function playScenario(id){
  const scenario=DEMO_SCENARIOS.find(item=>item.id===id);if(!scenario)return;
- resetDemoState();beginDemoRun(scenario.program,0);demoRun.profile=scenario.profile||null;if(id==='covered')coverEntries();runView=scenario.view||'graph';render();
+ resetDemoState();if(scenario.manual)beginScenarioManual();else beginDemoRun(scenario.program,0);demoRun.profile=scenario.profile||null;if(id==='covered')coverEntries();runView=scenario.view||'graph';render();
  scenarioPlayer={scenario,clock:0,stage:'run',progress:0,timer:window.setInterval(stepScenario,SCENARIO_TICK_MS)};updateExpoControls();
 }
 function finishScenario(){stopScenario();updateExpoControls();}
@@ -1991,7 +1994,7 @@ function stepScenario(){
   demoRun.elapsed=Math.max(demoRun.elapsed,end*(1-Math.pow(1-progress,1.6)));player.progress=progress*.85;
   if(progress<1){if(!touchKeyboard)render();updateExpoControls();return;}
   player.clock=0;demoRun.elapsed=end;
-  if(scenario.id==='measurement-lost'){demoRun.paused=true;demoRun.assistance=300;controllerEvent('UI_LAB_DEVICE_CONTROL_CPU','UI_LAB_STATE_PAUSED','UI_LAB_EVENT_REPORTED');player.stage='assist';player.progress=.9;render();updateExpoControls();return;}
+  if(scenario.id==='measurement-lost'||scenario.id==='manual-measurement-lost'){demoRun.paused=true;demoRun.assistance=300;controllerEvent('UI_LAB_DEVICE_CONTROL_CPU','UI_LAB_STATE_PAUSED','UI_LAB_EVENT_REPORTED');player.stage='assist';player.progress=.9;render();updateExpoControls();return;}
   if(scenario.id==='complete'||scenario.id==='covered'){enterCooling(demoRun);player.stage='cooling';render();updateExpoControls();return;}
   if(scenario.id==='power-loss'){if($('message').open)$('message').close();if(touchKeyboard)closeTouchKeyboard(false);render();setBlackout(true);player.stage='blackout';updateExpoControls();return;}
   if(scenario.id==='link-lost'){setLinkLost(true);player.stage='link';return;}

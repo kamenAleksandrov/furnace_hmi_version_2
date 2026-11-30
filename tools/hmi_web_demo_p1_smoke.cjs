@@ -105,10 +105,10 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await waitFor('!document.getElementById("demo-intro")');
     // One development note, in the page footer below the HMI; the bar pill says Work in progress.
     assert.strictEqual(await evaluate('(()=>{const w=document.querySelectorAll(".dev-watermark");return w.length===1&&!!w[0].closest(".demo-foot")&&/Software in development/.test(w[0].textContent)&&document.querySelector(".live-pill").textContent==="Work in progress"})()'), true);
-    // Demo page: website bar, one control panel with its sections, nine scenarios (no Door opened).
+    // Demo page: website bar, one control panel with its sections, ten scenarios (no Door opened).
     assert.deepStrictEqual(await evaluate('[...document.querySelectorAll(\'.site-actions a\')].map(a => a.href)'), ['https://telamorph.com/industrial.html', 'https://telamorph.com/contact.html?type=industrial']);
     assert.strictEqual(await evaluate('[...document.querySelectorAll(\'.panel-heading\')].map(h => h.textContent).join(\'|\')'), 'Screen|Playback|Scenarios|On-screen keyboards|Program library');
-    assert.strictEqual(await evaluate('document.querySelectorAll(\'.scenario-item\').length'), 9);
+    assert.strictEqual(await evaluate('document.querySelectorAll(\'.scenario-item\').length'), 10);
     assert.strictEqual(await evaluate('!document.querySelector("[data-scenario=door-open]")'), true);
     assert.strictEqual(await evaluate('document.querySelector(\'#demo-speed [aria-pressed="true"]\').dataset.value'), '300');
     assert.strictEqual(await evaluate('document.getElementById(\'next-stage\').disabled && !document.getElementById(\'start-example\').hidden'), true);
@@ -554,15 +554,28 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('stopScenario();[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Resume").click()');
     assert.strictEqual(await evaluate('demoRun.assistance===null&&!document.querySelector(".pause-notice")'), true);
     await evaluate('resetDemoState();render()');
+    // The same countdown on a Manual session (HMI #29 review: no lab reached it before).
+    await evaluate('playScenario(\'manual-measurement-lost\')');
+    await waitFor('!!demoRun && demoRun.assistance != null', 90);
+    assert.strictEqual(await evaluate('mainPage+"|"+demoRun.mode+"|"+demoRun.paused'), 'manual-running|manual|true');
+    const manualFirst = await evaluate('document.querySelector(".pause-notice").textContent');
+    assert.match(manualFirst, lostText);
+    await waitFor('document.querySelector(".pause-notice").textContent !== ' + JSON.stringify(manualFirst), 30);
+    await evaluate('resetDemoState();render()');
     // WI-F03: a finished run says how many repeats a Continue covered, and the Faults dialog counts them per entry.
     await evaluate('playScenario(\'covered\')');
     await waitFor('!!demoRun && demoRun.phase === \'cooling\'', 120);
     assert.strictEqual(await evaluate('document.querySelector(".covered-notice").textContent'), 'Covered repeats: 3');
+    // Device parity (HMI #29 review): a completed run in its final cooling offers Return Home, never Pause or Stop.
+    assert.strictEqual(await evaluate('(()=>{const b=[...document.querySelectorAll(".run-controls>button")].map(x=>x.textContent);return b.includes("Return Home")&&!b.includes("Pause")&&!b.includes("Stop")})()'), true);
     await evaluate('stopScenario();[...document.querySelectorAll("#content button")].find(b=>b.textContent.startsWith("Faults")).click()');
     assert.deepStrictEqual(await evaluate('[...document.querySelectorAll(".fault-row small")].map(x=>x.textContent)'), [
       'Cleared, acknowledged', 'Continued for this run · 3 repeats covered, cover used up',
       'Cleared, latched, acknowledged', '2 repeats were covered']);
     await evaluate('document.getElementById("message").close()');
+    // Return Home leaves the cooling running.
+    await evaluate('[...document.querySelectorAll(".run-controls>button")].find(b=>b.textContent==="Return Home").click()');
+    assert.strictEqual(await evaluate('mainPage+"|"+demoRun.phase'), 'home|cooling');
     await evaluate('resetDemoState();render()');
 
     await evaluate('playScenario(\'link-lost\')');
