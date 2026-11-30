@@ -44,10 +44,17 @@ static uint32_t library_sequence;
 static furnace_hmi_controller_health_t health_mailbox;
 static furnace_hmi_controller_history_t history_mailbox;
 static furnace_hmi_controller_recording_t recording_mailbox;
+/* WI-H13: the run-record listing and the opened record, published as they change. */
+static furnace_hmi_controller_run_records_t run_records_mailbox;
+static furnace_hmi_controller_run_record_t run_record_mailbox;
+static uint32_t run_records_sequence;
 static uint32_t diagnostics_sequence;
 /* A history read the GUI asked for, taken by the link thread. */
 static atomic_t history_wanted;
 static atomic_t recording_wanted;
+static atomic_t run_records_wanted;
+/* The record to open (its sequence), 0 when none is asked for. */
+static atomic_t run_record_wanted;
 
 /* Commands from the GUI context to the link thread: one slot each for ordinary and Stop. */
 struct command_slot {
@@ -163,6 +170,15 @@ static void publish_diagnostics(void)
     (void)k_mutex_unlock(&mailbox_lock);
 }
 
+static void publish_run_records(void)
+{
+    (void)k_mutex_lock(&mailbox_lock, K_FOREVER);
+    run_records_mailbox = *furnace_hmi_controller_client_run_records(&client);
+    run_record_mailbox = *furnace_hmi_controller_client_run_record(&client);
+    run_records_sequence++;
+    (void)k_mutex_unlock(&mailbox_lock);
+}
+
 /* Submit what the GUI context handed over; the client reports each outcome. */
 static void take_commands(void)
 {
@@ -248,6 +264,7 @@ static void link_main(void *p1, void *p2, void *p3)
     uint32_t published_generation;
     uint32_t published_library;
     uint32_t published_diagnostics;
+    uint32_t published_run_records;
     uint32_t last_publish;
     uint32_t last_trace;
     uint32_t rx_paused_at = 0U;
@@ -261,6 +278,7 @@ static void link_main(void *p1, void *p2, void *p3)
     published_generation = furnace_hmi_controller_client_generation(&client) - 1U;
     published_library = furnace_hmi_controller_client_library_generation(&client) - 1U;
     published_diagnostics = furnace_hmi_controller_client_diagnostics_generation(&client) - 1U;
+    published_run_records = furnace_hmi_controller_client_run_records_generation(&client) - 1U;
     last_publish = k_uptime_get_32();
     last_trace = last_publish;
 
@@ -280,6 +298,16 @@ static void link_main(void *p1, void *p2, void *p3)
         if (atomic_cas(&recording_wanted, 1, 0)) {
             (void)furnace_hmi_controller_client_read_diag_config(&client);
         }
+        if (atomic_cas(&run_records_wanted, 1, 0)) {
+            (void)furnace_hmi_controller_client_read_run_records(&client);
+        }
+        {
+            const atomic_val_t sequence = atomic_set(&run_record_wanted, 0);
+
+            if (sequence != 0) {
+                (void)furnace_hmi_controller_client_open_run_record(&client, (uint32_t)sequence);
+            }
+        }
         furnace_hmi_controller_client_poll(&client, now);
         take_commands();
         o = furnace_hmi_controller_client_observation(&client);
@@ -296,6 +324,10 @@ static void link_main(void *p1, void *p2, void *p3)
         if (furnace_hmi_controller_client_diagnostics_generation(&client) != published_diagnostics) {
             publish_diagnostics();
             published_diagnostics = furnace_hmi_controller_client_diagnostics_generation(&client);
+        }
+        if (furnace_hmi_controller_client_run_records_generation(&client) != published_run_records) {
+            publish_run_records();
+            published_run_records = furnace_hmi_controller_client_run_records_generation(&client);
         }
         if (o->link != traced_link || o->availability != traced_availability ||
             (uint32_t)(now - last_trace) >= TRACE_INTERVAL_MS) {
@@ -385,6 +417,35 @@ void furnace_hmi_controller_link_read_history(void)
 void furnace_hmi_controller_link_read_recording(void)
 {
     (void)atomic_set(&recording_wanted, 1);
+}
+
+bool furnace_hmi_controller_link_take_run_records(furnace_hmi_controller_run_records_t *records,
+                                                  furnace_hmi_controller_run_record_t *record,
+                                                  uint32_t *seen)
+{
+    bool taken = false;
+
+    if (k_mutex_lock(&mailbox_lock, K_NO_WAIT) != 0) {
+        return false;
+    }
+    if (run_records_sequence != *seen) {
+        *records = run_records_mailbox;
+        *record = run_record_mailbox;
+        *seen = run_records_sequence;
+        taken = true;
+    }
+    (void)k_mutex_unlock(&mailbox_lock);
+    return taken;
+}
+
+void furnace_hmi_controller_link_read_run_records(void)
+{
+    (void)atomic_set(&run_records_wanted, 1);
+}
+
+void furnace_hmi_controller_link_open_run_record(uint32_t sequence)
+{
+    (void)atomic_set(&run_record_wanted, (atomic_val_t)sequence);
 }
 
 uint32_t furnace_hmi_controller_link_submit(const furnace_hmi_command_t *command)

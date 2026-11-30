@@ -39,6 +39,7 @@ bool furnace_hmi_gui_host_init(furnace_hmi_gui_host_t *host, lv_obj_t *parent, u
     (void)furnace_hmi_operator_screens_set_diagnostics(&host->screens, &host->health,
                                                         &host->history);
     (void)furnace_hmi_operator_screens_set_recording(&host->screens, &host->shown_recording);
+    (void)furnace_hmi_operator_screens_set_run_records(&host->screens, &host->run_records, &host->run_record);
     host->last_taken = now_ms;
     return true;
 }
@@ -108,6 +109,21 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
     }
     if (furnace_hmi_operator_screens_take_recording_read(&host->screens)) {
         furnace_hmi_controller_link_read_recording();
+    }
+    if (furnace_hmi_controller_link_take_run_records(&host->run_records, &host->run_record,
+                                                     &host->run_records_seen)) {
+        (void)furnace_hmi_operator_screens_set_run_records(&host->screens, &host->run_records,
+                                                           &host->run_record);
+    }
+    if (furnace_hmi_operator_screens_take_run_records_read(&host->screens)) {
+        furnace_hmi_controller_link_read_run_records();
+    }
+    {
+        uint32_t sequence;
+
+        if (furnace_hmi_operator_screens_take_run_record_open(&host->screens, &sequence) && sequence != 0U) {
+            furnace_hmi_controller_link_open_run_record(sequence);
+        }
     }
     /* The operator's requests go to the link thread; their outcomes come back as feedback. */
     while (furnace_hmi_operator_screens_take_request(&host->screens, &request)) {

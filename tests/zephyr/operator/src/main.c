@@ -212,6 +212,17 @@ ZTEST(furnace_hmi_operator, test_settings_show_and_change_the_recording)
     zassert_equal(result, 0, "check %d: %s", result, failure);
 }
 
+ZTEST(furnace_hmi_operator, test_programs_show_the_run_history)
+{
+    const char *failure = "";
+    lv_display_t *display = lv_display_get_default();
+
+    zassert_not_null(display, "LVGL has no display");
+    const int result = furnace_hmi_operator_run_history_check(display, &failure);
+
+    zassert_equal(result, 0, "check %d: %s", result, failure);
+}
+
 /* The controller's clock for the screens (M21-7e): advanced to now, unknown not set. */
 ZTEST(furnace_hmi_operator, test_the_clock_from_the_controller)
 {

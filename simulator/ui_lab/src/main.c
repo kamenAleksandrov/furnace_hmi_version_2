@@ -691,7 +691,7 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
 {
     /* "manual-setup" avoids colliding with the "manual" simulator-scenario capture. */
     static const char *names[] = { "home", "manual-setup", "loading", "running", "programs", "program-detail",
-        "stages", "program-editor", "editor", "device", "settings" };
+        "stages", "program-editor", "editor", "device", "settings", "run-history", "run-record" };
     for (int page = 0; page < FURNACE_HMI_OPERATOR_PAGE_COUNT; ++page) {
         furnace_hmi_simulator_set_scenario(&context->simulator,
             page == FURNACE_HMI_OPERATOR_PAGE_RUNNING ? FURNACE_HMI_SIM_SCENARIO_RUNNING_NORMAL : FURNACE_HMI_SIM_SCENARIO_IDLE);
@@ -881,6 +881,24 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
             capture_frame(display, context, directory, settings_names[index])) { return 6; }
     }
     context->explorer.settings_connections_enabled = false;
+    /* WI-H13: Programs > Run history, then its newest record (simulated), trace and stages. */
+    {
+        char duration[32];
+        char row[192];
+        (void)snprintf(duration, sizeof(duration), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_DURATION_HOURS_FORMAT),
+                       4U, 0U);
+        (void)snprintf(row, sizeof(row), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_ROW_FORMAT),
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_EPOXY_1),
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_COMPLETED), duration);
+        furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
+        if (!render_scenario(context) ||
+            !furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY) ||
+            capture_frame(display, context, directory, "run-history-list") || !tap_row_text(context, row) ||
+            context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD ||
+            capture_frame(display, context, directory, "run-record-trace") ||
+            !tap_label_button(context, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGES)) ||
+            capture_frame(display, context, directory, "run-record-stages")) { return 6; }
+    }
     /* Set date & time over the Date & time page, then the Dim when idle choice. */
     context->explorer.settings_tab = 1U;
     if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_SETTINGS) ||

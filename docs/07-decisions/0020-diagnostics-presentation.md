@@ -75,7 +75,16 @@ There are no accounts or authorization tiers.
   - An engineering-only stream is shown only. The event log is shown as always on.
   - Execution holds the Running and Manual pages, so the tab is not open during a run. The controller refuses a change then anyway (`SESSION_ACTIVE`), and the refusal is shown.
   - The labs and the web demo simulate an adjustable trace and engineering-only health snapshots. These are simulation values; the defaults and bounds are still SD-23.
-- **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25).
+- **Run history as built (WI-H13-b2):**
+  - Programs has a **Run history** button. It is shown even when the library is not known, because the run records do not depend on the library.
+  - Opening Run history lists the controller's stored runs, newest first: the start time (or "Time not set"), the program name or "Manual session", the outcome (a run cut by a restart is "Interrupted by a restart; not resumed") and the duration. Refresh lists them again.
+  - Tapping a run opens it by its sequence. Until that record arrives, no other run is shown in its place.
+  - A run has two views:
+    - **Trace:** a chart of the setpoint and the highest and lowest measured temperature per point, beside the facts (start, outcome, duration, processing time, paused time, start temperature, record state);
+    - **Stages:** each stage's kind, target, result, duration and largest deviation.
+  - A run no longer stored, a controller without run records, a failed read and an empty history are each said as such, never shown as empty.
+  - The labs and the web demo simulate three runs. These are simulation values.
+- **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences
 

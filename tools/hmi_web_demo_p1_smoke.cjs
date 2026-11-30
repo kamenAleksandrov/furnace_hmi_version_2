@@ -456,6 +456,20 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('setRecording(demoRecording[0], true, 700000) + "|" + demoRecording[0].interval + "|" + setRecording(demoRecording[1], false, 60000)'), 'false|90000|false');
     await evaluate('resetDemoState()');
     assert.strictEqual(await evaluate('demoRecording[0].interval + "|" + demoRecording[0].enabled'), '30000|true');
+    // Programs > Run history (WI-H13, as the LVGL labs): three simulated runs, newest first; a run opens with its facts and
+    // its trace (setpoint, highest and lowest), or its stages; Back returns to the list, then to the library.
+    await evaluate('switchMain("programs"); [...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Run history").click()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .log-text")].map(e => e.textContent).join("|")'), 'Epoxy system 1 · Completed · 4 h 00 min|Manual session · Stopped by the operator · 4 h 00 min|Epoxy system 2 · Interrupted by a restart; not resumed · 4 h 00 min');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .log-row")].map(r => r.dataset.tone).join("|")'), 'ok|due|fault');
+    await evaluate('document.querySelectorAll("#content .log-row")[0].click()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .run-fact")].map(e => e.textContent).join("|")'), '29 Nov 2026 14:00|Completed|4 h 00 min|3 h 50 min|10 min|25.0 °C|Closed');
+    assert.strictEqual(await evaluate('document.querySelectorAll("#content .run-chart polyline").length + "|" + document.querySelector("#content .run-trace small").textContent'), '3|Temperature, °C · one point every 6 min');
+    await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Stages").click()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .log-row")].map(r => r.textContent).join("|")'), '1 · Heating to 120.0 °CCompleted · 1 h 20 min · largest deviation 0.8 °C|2 · Hold at 120.0 °CCompleted · 1 h 20 min · largest deviation 1.1 °C|3 · Heating to 150.0 °CCompleted · 1 h 20 min · largest deviation 1.4 °C');
+    await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Back").click()');
+    assert.strictEqual(await evaluate('programRoute + "|" + document.querySelectorAll("#content .log-row").length'), 'runs|3');
+    await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Back").click()');
+    assert.strictEqual(await evaluate('programRoute'), 'library');
     // Settings > Programs (M21-7d, as the LVGL screens): the planning reference (5.0-40.0 C in 0.1 C steps) is changed through
     // its keypad while no program or Manual session runs; the controller refuses a value outside its range and keeps the value
     // in effect. The allowed range and the measured start are information. Ramps start from the reference (23 C, whole degrees).

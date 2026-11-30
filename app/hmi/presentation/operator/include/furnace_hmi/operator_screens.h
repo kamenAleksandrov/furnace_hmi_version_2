@@ -27,6 +27,9 @@ typedef enum {
     FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR,
     FURNACE_HMI_OPERATOR_PAGE_DEVICE,
     FURNACE_HMI_OPERATOR_PAGE_SETTINGS,
+    /* WI-H13 (owner 2026-11-30): Programs > Run history, and one stored run record. */
+    FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY,
+    FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD,
     FURNACE_HMI_OPERATOR_PAGE_COUNT,
 } furnace_hmi_operator_page_t;
 
@@ -517,6 +520,22 @@ bool furnace_hmi_operator_screens_set_recording(furnace_hmi_operator_screens_t *
 bool furnace_hmi_operator_screens_take_recording_read(furnace_hmi_operator_screens_t *explorer);
 
 /**
+ * The controller's run records (WI-H13): Programs > Run history shows the listing, and the record
+ * page the opened record. The data stays the caller's and must outlive the screens; call again
+ * whenever it changes. Only from the GUI context; the labs simulate them and do not call it.
+ */
+bool furnace_hmi_operator_screens_set_run_records(furnace_hmi_operator_screens_t *explorer,
+                                                  const furnace_hmi_controller_run_records_t *records,
+                                                  const furnace_hmi_controller_run_record_t *record);
+
+/** True once after Run history opened or Refresh; the host then lists the records (WI-H13). */
+bool furnace_hmi_operator_screens_take_run_records_read(furnace_hmi_operator_screens_t *explorer);
+
+/** True once after the operator opened a record, with its sequence; the host then opens it. */
+bool furnace_hmi_operator_screens_take_run_record_open(furnace_hmi_operator_screens_t *explorer,
+                                                       uint32_t *sequence);
+
+/**
  * True once after the operator asked for the controller's history (the Device
  * log opened or Refresh); the host then reads it (M21-7c).
  */
@@ -874,6 +893,20 @@ struct furnace_hmi_operator_screens {
     uint8_t recording_edit_stream;
     uint8_t recording_outcome_stream;
     furnace_hmi_operator_setting_outcome_t recording_outcome;
+    /*
+     * WI-H13: the controller's run records (set_run_records, or the labs' simulation); the listing
+     * read asked for when Run history opens or is refreshed, the record asked to be opened, and
+     * which part of the open record is shown (trace or stages).
+     */
+    const furnace_hmi_controller_run_records_t *run_records;
+    const furnace_hmi_controller_run_record_t *run_record;
+    furnace_hmi_controller_run_records_t simulated_run_records;
+    furnace_hmi_controller_run_record_t simulated_run_record;
+    bool run_records_read_wanted;
+    bool run_history_shown;
+    bool run_record_open_wanted;
+    uint32_t run_record_open_sequence;
+    bool run_record_stages_view;
     /* With simulated answers (the lab): the log above and a health report in the controller's form. */
     furnace_hmi_controller_health_t simulated_health;
     furnace_hmi_controller_history_t simulated_history;

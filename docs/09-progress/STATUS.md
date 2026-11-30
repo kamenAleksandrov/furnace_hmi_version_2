@@ -1,5 +1,19 @@
 # Project status
 
+**Fact (2026-11-30, furnace WI-H13-b2 Programs > Run history, draft):** the controller's stored run records are viewed under Programs, placed there by the owner on 2026-11-30 (ADR-0020). Stacked on WI-H13-b1 (#33).
+- **Screens:** Programs > Run history lists the runs, newest first, with start, name, outcome and duration. A run opens by its sequence, with two views:
+  - **Trace:** the trace chart and the run's facts;
+  - **Stages:** each stage's result, duration and largest deviation.
+
+  Each state is said in words: reading, not stored, unavailable, failed, empty. The web demo and the labs match.
+- **Zephyr app:** the link lists and opens records on request and publishes them in their own mailbox.
+- **Checks:**
+  - `furnace_hmi_operator_run_history_check`, on the desktop and in Zephyr, in both forms.
+  - Web smoke Run history assertions; the web workflows W1 to W11 pass.
+  - Client workflow `test_i_run_records`: a Manual session's record is listed and opened against the simulated controller.
+  - UI lab captures `run-history-list`, `run-record-trace` and `run-record-stages`.
+- **Open:** the record count and trace size (SD-24); the log filters and the health dashboard (WI-H13-c); export (SD-25).
+
 **Fact (2026-11-30, furnace WI-H13-b1 Settings > Recording, draft):** the controller's recording settings have their own Settings tab, placed there by the owner on 2026-11-30 (ADR-0020). Stacked on WI-H13-a (#32).
 - **Screens:** opening the tab reads the settings. Each stream shows its interval and bounds; an operator-adjustable stream has an interval keypad (whole seconds) and on/off, both sent as `RECORDING_CHANGE`, with the answer shown. An engineering-only stream is shown only, and the event log is always on. The web demo and the labs match.
 - **Zephyr app:** the link thread reads the settings on request and publishes them with the diagnostics. The GUI redraws the tab only when they change.
