@@ -462,6 +462,8 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     // During a program run the reference is not offered: no Set tag, a plain card, the run caption, and no change.
     await evaluate('beginDemoRun(0, 60); mainPage = "settings"; tab = "programs"; render()');
     assert.strictEqual(await evaluate('(() => { const ref = document.querySelector("#content .card"); return [ref.tagName, !ref.querySelector(".card-tag"), ref.querySelector(".card-caption").textContent, setPlanningReference(230), controllerLimits().planningReference.value].join("|"); })()'), 'DIV|true|Can be changed when no program or Manual session runs.|false|250');
+    // "Restart furnace" (WI-H09, as the LVGL screens): said at once to be unavailable during a run and the final cooling.
+    assert.strictEqual(await evaluate('(() => { const m = document.getElementById("message"), say = () => document.getElementById("message-text").textContent; assessRestart(); const run = say(); m.close(); const phase = controller.phase; controller.phase = "cooling"; assessRestart(); const cooling = say(); m.close(); controller.phase = phase; return [phase, /while a program or Manual session runs/.test(run), /final cooling runs/.test(cooling)].join("|"); })()'), 'curing|true|true');
     await evaluate('resetDemoState(); setPlanningReference(230)');
     assert.strictEqual(await evaluate('controllerLimits().planningReference.value + "|" + planningStartC()'), '230|23');
     // Program rules (M21-7d, the controller's, with the planning reference): a Heating target that does not rise, a target over

@@ -384,6 +384,10 @@ static bool encode_command(furnace_hmi_controller_client_t *c, const furnace_hmi
         env = &m->u.clock_set.envelope;
         m->u.clock_set.wall_ms = cmd->clock_wall_ms;
         break;
+    case FURNACE_HMI_COMMAND_CONTROLLER_RESTART:
+        m->type = FURNACE_WIRE_MSG_CONTROLLER_RESTART;
+        env = &m->u.controller_restart.envelope;
+        break;
     case FURNACE_HMI_COMMAND_NONE:
     case FURNACE_HMI_COMMAND_COUNT:
     default:
@@ -503,15 +507,21 @@ static furnace_hmi_command_kind_t kind_of_message(uint16_t msg_type)
         return FURNACE_HMI_COMMAND_SETTING_CHANGE;
     case FURNACE_WIRE_MSG_CLOCK_SET:
         return FURNACE_HMI_COMMAND_CLOCK_SET;
+    case FURNACE_WIRE_MSG_CONTROLLER_RESTART:
+        return FURNACE_HMI_COMMAND_CONTROLLER_RESTART;
     default:
         return FURNACE_HMI_COMMAND_NONE;
     }
 }
 
-/* Save and delete: answered once written, so retried later and fewer times (M21-7 design). */
-static bool is_library_change(furnace_hmi_command_kind_t kind)
+/*
+ * Save and delete (M21-7 design) and the restart (WI-H09): answered once the controller has
+ * written, so retried later and fewer times.
+ */
+static bool answered_after_writes(furnace_hmi_command_kind_t kind)
 {
-    return kind == FURNACE_HMI_COMMAND_PROGRAM_SAVE || kind == FURNACE_HMI_COMMAND_PROGRAM_DELETE;
+    return kind == FURNACE_HMI_COMMAND_PROGRAM_SAVE || kind == FURNACE_HMI_COMMAND_PROGRAM_DELETE ||
+           kind == FURNACE_HMI_COMMAND_CONTROLLER_RESTART;
 }
 
 static void complete(furnace_hmi_controller_client_t *c, furnace_hmi_command_outcome_t *o,
@@ -680,6 +690,22 @@ static void on_clock_result(furnace_hmi_controller_client_t *c, const struct fur
     c->clock_hold = true;
     c->clock_hold_sequence = obs->status_sequence + 1U;
     complete(c, o, r->result == FURNACE_HMI_CLOCK_RESULT_APPLIED, r->result);
+}
+
+/*
+ * WI-H09: the one answer to CONTROLLER_RESTART. RESTARTING is accepted: the controller restarts
+ * next, and the new session that follows is the restart, not a failure.
+ */
+static void on_restart_result(furnace_hmi_controller_client_t *c,
+                              const struct furnace_wire_controller_restart_result *r)
+{
+    furnace_hmi_command_outcome_t *o =
+        pending_command(c, r->request_id, FURNACE_HMI_COMMAND_CONTROLLER_RESTART);
+
+    if (o == NULL) {
+        return;
+    }
+    complete(c, o, r->result == FURNACE_HMI_RESTART_RESULT_RESTARTING, r->result);
 }
 
 /* The pending Start-transaction command this result answers, of any of the given kinds. */
@@ -954,7 +980,7 @@ static void on_command_time(furnace_hmi_controller_client_t *c)
         const bool stop = (slot == 1);
         furnace_hmi_command_outcome_t *o = outcome_of(c, stop);
         const uint32_t since = delivery_of(c, stop)->last_sent_ms;
-        const bool library = is_library_change(o->kind);
+        const bool library = answered_after_writes(o->kind);
         const uint8_t attempts = stop      ? FURNACE_HMI_CLIENT_STOP_ATTEMPTS
                                  : library ? FURNACE_HMI_CLIENT_LIBRARY_ATTEMPTS
                                            : FURNACE_HMI_CLIENT_COMMAND_ATTEMPTS;
@@ -1853,6 +1879,9 @@ static void on_frame(furnace_hmi_controller_client_t *c, const struct furnace_wi
         break;
     case FURNACE_WIRE_MSG_CLOCK_RESULT:
         on_clock_result(c, &m->u.clock_result);
+        break;
+    case FURNACE_WIRE_MSG_CONTROLLER_RESTART_RESULT:
+        on_restart_result(c, &m->u.controller_restart_result);
         break;
     default:
         break; /* PROGRAM_ESTIMATE: not asked for (the controller's stored estimate is shown) */

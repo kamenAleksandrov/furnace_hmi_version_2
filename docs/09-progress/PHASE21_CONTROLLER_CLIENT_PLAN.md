@@ -237,6 +237,40 @@ Neither shows that an operator's tap reaches the controller and that its answer 
 
 Recurrence summaries beyond these counts stay as recorded for M3.
 
+### WI-H09: Restart furnace
+
+Draft, stacked on WI-H10. **Owner decision SD-20 (2026-11-30, firmware `prompts/50`):** service
+hours and "Restart furnace" in the first release, the heater held during the restart; a restart is
+refused during a run and during the final cooling. Maintenance workflows come later.
+
+**Firmware** (branch `feat/h09-restart-device`, codec synced at `8f6c2c2`): `CONTROLLER_RESTART`
+(`0x0009`, the envelope only) and `CONTROLLER_RESTART_RESULT` (`0x8009`: `RESTARTING` 0,
+`SESSION_ACTIVE` 1, `COOLING_ACTIVE` 2, `BUSY` 3, `HEATER_NOT_OFF` 4, `RECORDS_PENDING` 5,
+`UNSUPPORTED` 6) amend the wire 0.17 draft. One result per request: a refusal at once, or, once
+accepted, `RECORDS_PENDING` at the controller's write deadline (5 s) or `RESTARTING` once every
+record is written, 250 ms before the restart so that the answer can leave on the link. The
+simulated controller (`link_pty`) has no restart and answers `UNSUPPORTED`.
+
+**Delivered (HMI):**
+- client: `FURNACE_HMI_COMMAND_CONTROLLER_RESTART`; the restart waits as long as a library change
+  before a retry (it is answered only after the controller's writes); `RESTARTING` is accepted, a
+  refusal is rejected with its result;
+- screens: Settings > System, "Attempt furnace restart". On a controller: a confirmation that says
+  what the restart does, then the controller's answer: accepted, refused with its reason, or
+  unknown (never "refused" without an answer). During a run or the final cooling the card says at
+  once that the restart is unavailable, with nothing to confirm; the controller still decides;
+- the labs and the web demo say the same during a run or the cooling and otherwise keep their
+  simulated outcomes; Zephyr app: the request maps to the command.
+
+Service hours were already on the Health tab (M21-7c, from `HEALTH`).
+
+**Evidence:** `restart_furnace_command` (client tests), `restart_checks` in
+`furnace_hmi_operator_clock_check` (the same controller form: confirmation, four answers, the
+cooling), the web demo smoke test (unavailable during a run and the cooling); host presets,
+native_sim `operator_content` on both variants and wire conformance pass. Not verified: a restart
+of a real controller (no target restart yet); the e2e workflows' W5 fails against this firmware
+stack independently of this change (WI-E13 pauses first; recorded as a follow-up).
+
 ### WI-H10: Cyrillic program names (font and keyboard)
 
 Draft, stacked on the wire 0.17 sync. **Owner decisions (2026-11-30, firmware `prompts/51`),**

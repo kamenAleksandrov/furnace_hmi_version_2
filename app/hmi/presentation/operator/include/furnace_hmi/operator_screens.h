@@ -203,6 +203,8 @@ typedef enum {
     FURNACE_HMI_OPERATOR_REQUEST_PLANNING_REFERENCE,
     /* M21-7e, raised only without simulated answers: set the controller's clock (CLOCK_SET). */
     FURNACE_HMI_OPERATOR_REQUEST_CLOCK_SET,
+    /* WI-H09, raised only without simulated answers: "Restart furnace" (CONTROLLER_RESTART). */
+    FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART,
 } furnace_hmi_operator_request_kind_t;
 
 typedef struct {

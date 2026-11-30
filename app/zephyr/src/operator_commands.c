@@ -137,6 +137,10 @@ bool furnace_hmi_operator_command_for(const furnace_hmi_operator_request_t *requ
         command->kind = FURNACE_HMI_COMMAND_CLOCK_SET;
         command->clock_wall_ms = request->clock_wall_ms;
         return true;
+    case FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART:
+        /* CONTROLLER_RESTART (WI-H09); the controller decides and answers once. */
+        command->kind = FURNACE_HMI_COMMAND_CONTROLLER_RESTART;
+        return true;
     default:
         return false;
     }

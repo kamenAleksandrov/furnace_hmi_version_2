@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1089 of 1089 strings; missing entries are NULL and fall back to English. */
+/* en: 1098 of 1098 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -429,6 +429,15 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_REFUSED_DETAIL] = "Controller reason: operation in progress. The refusal is final for this request.",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNKNOWN_DETAIL] = "No final response was received. The display will read the current controller state and will not repeat the request.",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNSENT_DETAIL] = "No communication path is available. Nothing is queued for reconnect.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE] = "Restart furnace",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE_DETAIL] = "The controller switches the heater off, saves its records and restarts. Communication stops for a moment; the display reconnects by itself.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNAVAILABLE_TITLE] = "Restart not available",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_RUN] = "The furnace cannot be restarted while a program or Manual session runs. Stop it first.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_COOLING] = "The furnace cannot be restarted while the final cooling runs. Restart is available once the cooling is complete.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_IN_PROGRESS] = "Another restart or a factory reset is in progress. Try again later.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_HEATER_NOT_OFF] = "The controller could not confirm the heater off, so it did not restart. Nothing changed.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_RECORDS_PENDING] = "The controller could not save its records in time and did not restart, so that none is lost. See the device log.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNSUPPORTED] = "This controller cannot restart itself.",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESET_DIALOG_TITLE] = "Reset %s?",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESET_DEFAULTS_DISPLAY] = "Brightness 8 of 10; idle dim Off; reduced motion Off; Running view Split; theme Dark; language English.",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESET_DEFAULTS_FORMATS] = "Time format 24-hour; date format like 6 Oct 2026.",
