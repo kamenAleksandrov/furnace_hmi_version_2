@@ -22,8 +22,9 @@ function sleep(ms) {
 
 // Runs check({evaluate, waitFor, call, exceptions, sleep}) on the loaded demo page.
 // `profile` names the browser profile directory under build/; `debugPort` must
-// differ between checks that may run at the same time.
-async function withDemoPage({profile, debugPort, width = 1024, height = 720}, check) {
+// differ between checks that may run at the same time. `query` is appended to the
+// page address (for example '?cyrillic-keyboard=1').
+async function withDemoPage({profile, debugPort, width = 1024, height = 720, query = ''}, check) {
   const server = http.createServer((request, response) => {
     const requested = new URL(request.url, 'http://localhost').pathname;
     if (request.method !== 'GET' || requested !== '/hmi-web-demo.html') {
@@ -112,7 +113,7 @@ async function withDemoPage({profile, debugPort, width = 1024, height = 720}, ch
       width, height, deviceScaleFactor: 1, mobile: false
     });
     await call('Page.navigate', {
-      url: 'http://127.0.0.1:' + httpPort + '/hmi-web-demo.html'
+      url: 'http://127.0.0.1:' + httpPort + '/hmi-web-demo.html' + query
     });
     await waitFor('document.readyState === \'complete\' && !!document.querySelector(\'.demo-shell\')');
     await check({evaluate, waitFor, call, exceptions, sleep});

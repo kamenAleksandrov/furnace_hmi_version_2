@@ -680,6 +680,11 @@ struct furnace_hmi_operator_screens {
     uint8_t keyboard_target;
     uint8_t keyboard_stage;
     uint8_t keyboard_shift;
+    /* WI-H10: the Cyrillic (BDS) layout is a build or commissioning configuration
+     * (CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD), not an operator setting. `enabled` is set once by
+     * create from the build; checks may set it. `cyrillic` is the layout now shown, Latin on open. */
+    bool keyboard_cyrillic_enabled;
+    uint8_t keyboard_cyrillic;
     uint8_t keyboard_selected;
     uint8_t keyboard_rate_tenths;
     int32_t keyboard_minimum;

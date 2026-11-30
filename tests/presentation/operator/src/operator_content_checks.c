@@ -1578,6 +1578,183 @@ static int name_checks(const char **failure)
     return 0;
 }
 
+/* WI-H10: Cyrillic program names and the BDS keyboard (REQ-FUN-020). The build configuration
+ * (CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD) sets the field at create; the checks set it either way. */
+static void utf8_text(char *out, uint32_t code)
+{
+    if (code < 0x80U) {
+        out[0] = (char)code;
+        out[1] = '\0';
+    }
+    else {
+        out[0] = (char)(0xC0U | (code >> 6));
+        out[1] = (char)(0x80U | (code & 0x3FU));
+        out[2] = '\0';
+    }
+}
+
+static lv_obj_t *keyboard_key(uint32_t code)
+{
+    char text[4];
+
+    utf8_text(text, code);
+    return furnace_hmi_probe_button_with_text(screens.modal, text);
+}
+
+static bool type_character(uint32_t code, bool capital)
+{
+    if (capital) {
+        furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CAPS));
+    }
+    lv_obj_t *key = keyboard_key(code);
+    if (key == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(key);
+    return true;
+}
+
+/* The glyph is drawn by the font, or by its fallback chain, not as the placeholder. */
+static bool glyph_drawn(const lv_font_t *font, uint32_t code)
+{
+    lv_font_glyph_dsc_t glyph;
+
+    return lv_font_get_glyph_dsc(font, &glyph, code, 0U) && !glyph.is_placeholder &&
+           glyph.resolved_font != NULL && glyph.adv_w > 0U;
+}
+
+static bool opens_name_keyboard(void)
+{
+    if (screens.modal != NULL) {
+        furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CANCEL));
+    }
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return false;
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_NEW_DRAFT)));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_NEW_PROGRAM_NAME)));
+    return screens.modal != NULL;
+}
+
+static int cyrillic_checks(const char **failure)
+{
+    /* "Българскиѝ Ѝ" without the space: Б ъ л г а р с к и ѝ Ѝ. */
+    static const uint32_t typed[] = {0x411U, 0x44AU, 0x43BU, 0x433U, 0x430U, 0x440U, 0x441U,
+                                     0x43AU, 0x438U, 0x45DU, 0x40DU};
+    char expected[3U * sizeof(typed) / sizeof(typed[0]) + 1U];
+    size_t used = 0U;
+
+    for (size_t index = 0U; index < sizeof(typed) / sizeof(typed[0]); ++index) {
+        utf8_text(expected + used, typed[index]);
+        used += strlen(expected + used);
+    }
+
+    /* Off: no switch key, no Cyrillic keys, and the Latin keys are as they were. */
+    screens.keyboard_cyrillic_enabled = false;
+    if (!opens_name_keyboard() || furnace_hmi_probe_button_with_text(screens.modal, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CYRILLIC)) != NULL ||
+        keyboard_key(0x443U) != NULL || keyboard_key((uint32_t)'q') == NULL) {
+        return failed(failure, "The keyboard offers Cyrillic with the toggle off.", 801);
+    }
+
+    /* On: the switch key appears, shows the Cyrillic rows and returns to the Latin ones. */
+    screens.keyboard_cyrillic_enabled = true;
+    if (!opens_name_keyboard()) {
+        return failed(failure, "The name keyboard could not be opened.", 802);
+    }
+    lv_obj_t *to_cyrillic = modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CYRILLIC);
+    if (to_cyrillic == NULL || keyboard_key(0x443U) != NULL || keyboard_key((uint32_t)'q') == NULL) {
+        return failed(failure, "The switch key is missing with the toggle on, or the keyboard does not start Latin.", 803);
+    }
+    furnace_hmi_probe_click(to_cyrillic);
+    if (!screens.keyboard_cyrillic || keyboard_key(0x443U) == NULL || keyboard_key((uint32_t)'q') != NULL ||
+        modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ABC) == NULL ||
+        modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CYRILLIC) != NULL) {
+        return failed(failure, "The switch key does not show the Cyrillic rows.", 804);
+    }
+
+    /* Typing: the right UTF-8, the capital through Caps, and the counter counts characters. */
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR));
+    for (size_t index = 0U; index < sizeof(typed) / sizeof(typed[0]); ++index) {
+        const bool capital = typed[index] == 0x411U || typed[index] == 0x40DU;
+        if (!type_character(typed[index], capital)) {
+            return failed(failure, "A Cyrillic key is missing from the layout.", 805);
+        }
+    }
+    char count[16];
+    (void)snprintf(count, sizeof(count), "%u / 31", (unsigned int)(sizeof(typed) / sizeof(typed[0])));
+    lv_refr_now(NULL);
+    if (strcmp(screens.keyboard_value, expected) != 0 || screens.keyboard_length != used ||
+        used != 2U * (sizeof(typed) / sizeof(typed[0])) || !furnace_hmi_probe_tree_contains(screens.modal, count)) {
+        return failed(failure, "Typing Cyrillic does not give the UTF-8 name, or the counter counts bytes.", 806);
+    }
+
+    /* Every Cyrillic key is drawn by the font in use (Tomorrow HMI with its Tektur fallback). */
+    const lv_font_t *font = lv_obj_get_style_text_font(lv_textarea_get_label(screens.keyboard_input), LV_PART_MAIN);
+    for (uint32_t code = 0x400U; code <= 0x45FU; ++code) {
+        if (!glyph_drawn(font, code)) {
+            return failed(failure, "A Cyrillic character has no glyph.", 807);
+        }
+    }
+    if (!glyph_drawn(font, (uint32_t)'a') || glyph_drawn(font, 0x394U)) {
+        return failed(failure, "The glyph check does not tell a drawn character from a missing one.", 808);
+    }
+
+    /* 31 characters fit (62 bytes) and the 32nd is refused. */
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR));
+    for (int press = 0; press < 32 && screens.modal != NULL; ++press) {
+        furnace_hmi_probe_click(keyboard_key(0x443U));
+    }
+    if (screens.keyboard_length != 62U || !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_MAXIMUM_LENGTH) ||
+        !furnace_hmi_probe_tree_contains(screens.modal, "31 / 31")) {
+        return failed(failure, "A name of 31 Cyrillic characters is not taken whole, or a 32nd is.", 809);
+    }
+
+    /* Back to Latin. */
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ABC));
+    if (screens.keyboard_cyrillic || keyboard_key((uint32_t)'q') == NULL) {
+        return failed(failure, "The switch key does not return to the Latin rows.", 810);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CANCEL));
+
+    /* A Cyrillic program name on the Programs list and the Running page has every glyph. */
+    static const uint32_t shown[] = {0x42DU, 0x41AU, 0x419U, 0x40DU, 0x45DU, 0x429U, 0x44FU};
+    char name[3U * sizeof(shown) / sizeof(shown[0]) + 1U];
+    used = 0U;
+    for (size_t index = 0U; index < sizeof(shown) / sizeof(shown[0]); ++index) {
+        utf8_text(name + used, shown[index]);
+        used += strlen(name + used);
+    }
+    (void)memset(&library, 0, sizeof(library));
+    library_program(0U, 20U, name, 2U);
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) || !show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "The library could not be shown.", 811);
+    }
+    lv_obj_t *listed = furnace_hmi_probe_label_with_text(screens.root, name);
+    if (listed == NULL) {
+        return failed(failure, "A Cyrillic program name is not listed.", 812);
+    }
+    for (size_t index = 0U; index < sizeof(shown) / sizeof(shown[0]); ++index) {
+        if (!glyph_drawn(lv_obj_get_style_text_font(listed, LV_PART_MAIN), shown[index])) {
+            return failed(failure, "The Programs list cannot draw a Cyrillic program name.", 813);
+        }
+    }
+    controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_RUNNING, false);
+    (void)snprintf(state.program_name, sizeof(state.program_name), "%s", name);
+    if (!update() || !show(FURNACE_HMI_OPERATOR_PAGE_RUNNING)) {
+        return failed(failure, "The Running page could not be shown.", 814);
+    }
+    listed = furnace_hmi_probe_label_with_text(screens.root, name);
+    if (listed == NULL) {
+        return failed(failure, "The Running page does not show a Cyrillic program name.", 815);
+    }
+    for (size_t index = 0U; index < sizeof(shown) / sizeof(shown[0]); ++index) {
+        if (!glyph_drawn(lv_obj_get_style_text_font(listed, LV_PART_MAIN), shown[index])) {
+            return failed(failure, "The Running page cannot draw a Cyrillic program name.", 816);
+        }
+    }
+    return 0;
+}
+
 int furnace_hmi_operator_library_command_check(lv_display_t *display, const char **failure)
 {
     lv_display_set_resolution(display, 800, 480);
@@ -1593,6 +1770,9 @@ int furnace_hmi_operator_library_command_check(lv_display_t *display, const char
 
     if (result == 0) {
         result = name_checks(failure);
+    }
+    if (result == 0) {
+        result = cyrillic_checks(failure);
     }
     furnace_hmi_operator_screens_destroy(&screens);
     return result;
