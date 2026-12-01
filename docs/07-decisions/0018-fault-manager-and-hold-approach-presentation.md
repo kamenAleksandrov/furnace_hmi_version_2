@@ -34,6 +34,10 @@ Mandated (product owner, 2026-10-22):
 - The HMI shows the controller's active fault entries with class, condition (active or cleared), latch, acknowledgement, occurrence count and recovery eligibility. It also shows the reasons heating is currently inhibited.
 - Acknowledge is a request to the controller. The HMI shows the result. It never hides an entry that still inhibits heating, and it never treats acknowledgement as recovery or Resume.
 - A recovery request is offered only as a request and shows the controller's answer. Today that answer is always "no approved procedure" or "protection reset outside the controller". No role, password or local override exists.
+  - *Since furnace Phase 19b:* the operator recovery exists.
+  - *Since furnace WI-F08 (2026-12-01, wire 0.17 amendment):* a fault's recovery rule may need the service path or an observation time:
+    - an entry with eligibility `SERVICE_REQUEST` says that service is needed and offers no Recover;
+    - the replies `SERVICE_REQUIRED` and `OBSERVATION_PENDING` are shown as the controller's answer, the second one as a wait.
 - A failure of a required sensor is shown as a latched critical fault, not as a warning with Resume (amends ADR-0014). A sensor approved as not required shows its configured class.
 - The fault event history is shown from controller events in sequence order. A gap in the sequence numbers is shown as missed events, never filled in.
 - During a Hold whose setpoint is still approaching its target, the setpoint is shown moving toward the target. Qualification can already run during that time, because it is judged on the measured temperature in the treatment band.

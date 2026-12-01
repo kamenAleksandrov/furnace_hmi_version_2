@@ -403,12 +403,13 @@ static void command_feedback(void)
 /* The controller's fault entries as the screens show them (ADR-0018). */
 static void fault_entries(void)
 {
-    static const uint8_t recoveries[] = {1U, 2U, 3U, 5U, 6U, 4U, 99U};
+    static const uint8_t recoveries[] = {1U, 2U, 3U, 5U, 6U, 4U, 99U, 7U};
     static const furnace_hmi_fault_recovery_t mapped[] = {
         FURNACE_HMI_FAULT_RECOVERY_NOT_REQUIRED, FURNACE_HMI_FAULT_RECOVERY_AWAIT_CLEAR,
         FURNACE_HMI_FAULT_RECOVERY_RESUME, FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL,
         FURNACE_HMI_FAULT_RECOVERY_OPERATOR, FURNACE_HMI_FAULT_RECOVERY_UNKNOWN,
         FURNACE_HMI_FAULT_RECOVERY_UNKNOWN,
+        FURNACE_HMI_FAULT_RECOVERY_SERVICE, /* wire 0.17 amendment, WI-F08 */
     };
 
     current("fault entries");

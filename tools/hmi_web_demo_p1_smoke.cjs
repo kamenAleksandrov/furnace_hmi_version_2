@@ -598,6 +598,10 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('[...document.querySelectorAll(".fault-row button")].find(b=>b.textContent==="Recover").click()');
     assert.strictEqual(await evaluate('demoFaults.length+"|"+!!document.querySelector(".fault-banner")'), '0|false');
     await evaluate('document.getElementById("message").close()');
+    // WI-F08: a latch only a service action recovers says so and offers no Recover, as on the screens.
+    await evaluate("demoFaults.push({id:15,source:0,active:false,latched:true,acknowledged:true,recovery:'service',occurrences:1});openFaults()");
+    assert.strictEqual(await evaluate('[...document.querySelectorAll(".fault-row small")].some(s=>s.textContent===t("UI_LAB_FAULT_SERVICE_NEEDED"))+"|"+[...document.querySelectorAll(".fault-row button")].some(b=>b.textContent==="Recover")'), 'true|false');
+    await evaluate('demoFaults=[];document.getElementById("message").close();render()');
     // A quality decision: a panel that cannot be dismissed, with the time left; Continue ends it.
     await evaluate('playScenario(\'decision\')');
     await waitFor('demoDecision !== null', 90);
