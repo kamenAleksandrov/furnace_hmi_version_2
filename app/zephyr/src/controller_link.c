@@ -51,6 +51,9 @@ static uint32_t run_records_sequence;
 static uint32_t diagnostics_sequence;
 /* A history read the GUI asked for, taken by the link thread. */
 static atomic_t history_wanted;
+/* WI-H13-c: the filter of the history read asked for; its lock is held only to copy it. */
+static K_MUTEX_DEFINE(history_filter_lock);
+static furnace_hmi_history_filter_t history_filter;
 static atomic_t recording_wanted;
 static atomic_t run_records_wanted;
 /* The record to open (its sequence), 0 when none is asked for. */
@@ -293,7 +296,12 @@ static void link_main(void *p1, void *p2, void *p3)
             rx_paused_at = now;
         }
         if (atomic_cas(&history_wanted, 1, 0)) {
-            (void)furnace_hmi_controller_client_read_history(&client);
+            furnace_hmi_history_filter_t filter = {0};
+
+            (void)k_mutex_lock(&history_filter_lock, K_FOREVER);
+            filter = history_filter;
+            (void)k_mutex_unlock(&history_filter_lock);
+            (void)furnace_hmi_controller_client_read_history_filtered(&client, &filter);
         }
         if (atomic_cas(&recording_wanted, 1, 0)) {
             (void)furnace_hmi_controller_client_read_diag_config(&client);
@@ -409,8 +417,13 @@ bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_
     return taken;
 }
 
-void furnace_hmi_controller_link_read_history(void)
+void furnace_hmi_controller_link_read_history(const furnace_hmi_history_filter_t *filter)
 {
+    const furnace_hmi_history_filter_t whole = {0};
+
+    (void)k_mutex_lock(&history_filter_lock, K_FOREVER);
+    history_filter = filter != NULL ? *filter : whole;
+    (void)k_mutex_unlock(&history_filter_lock);
     (void)atomic_set(&history_wanted, 1);
 }
 

@@ -104,8 +104,12 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
             (void)furnace_hmi_operator_screens_set_recording(&host->screens, &host->shown_recording);
         }
     }
-    if (furnace_hmi_operator_screens_take_history_read(&host->screens)) {
-        furnace_hmi_controller_link_read_history();
+    {
+        furnace_hmi_history_filter_t filter;
+
+        if (furnace_hmi_operator_screens_take_history_read(&host->screens, &filter)) {
+            furnace_hmi_controller_link_read_history(&filter);
+        }
     }
     if (furnace_hmi_operator_screens_take_recording_read(&host->screens)) {
         furnace_hmi_controller_link_read_recording();

@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <furnace_hmi/dashboard_model.h>
 #include <furnace_hmi/diagnostics_model.h>
 
 /* Device log filters an entry belongs to besides All (plan, M21-7c). */
@@ -55,6 +56,22 @@ void operator_history_parameters(const furnace_hmi_controller_history_entry_t *e
 
 /* A controller fault's name: the catalogue's text for its ID, or its number. */
 const char *operator_fault_title(uint8_t fault_id, char *buffer, size_t capacity);
+
+/*
+ * WI-H13-c: two entries are the same event in the Summary: the same event ID and subject (a run
+ * entry's event code; a fault's ID, source and transition; otherwise the first parameter).
+ */
+bool operator_history_same_event(const furnace_hmi_controller_history_entry_t *a,
+                                 const furnace_hmi_controller_history_entry_t *b);
+
+/* The Summary's text of an event: its entry text without the run it happened in. */
+void operator_history_event_text(const furnace_hmi_controller_history_entry_t *entry, char *buffer,
+                                 size_t capacity);
+
+/* A fault entry (event 12): true and its decoded details, with whether it is a current fault in faults[]. */
+bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *entry, bool faults_known,
+                                 const furnace_hmi_fault_entry_t *faults, uint8_t fault_count, char *buffer,
+                                 size_t capacity);
 
 /* A health subsystem's name, and the summary of its detail. */
 const char *operator_subsystem_name(uint8_t subsystem, char *buffer, size_t capacity);

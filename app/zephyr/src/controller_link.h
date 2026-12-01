@@ -40,8 +40,11 @@ bool furnace_hmi_controller_link_take_diagnostics(furnace_hmi_controller_health_
                                                   furnace_hmi_controller_recording_t *recording,
                                                   uint32_t *seen);
 
-/** Ask the link thread to read the controller's event history (M21-7c). Never waits. */
-void furnace_hmi_controller_link_read_history(void);
+/**
+ * Ask the link thread to read the controller's event history (M21-7c) with the filter the
+ * controller searches by (WI-H13-c; NULL: the whole history). Never waits.
+ */
+void furnace_hmi_controller_link_read_history(const furnace_hmi_history_filter_t *filter);
 
 /** Ask the link thread to read the controller's recording settings (WI-H13). Never waits. */
 void furnace_hmi_controller_link_read_recording(void);

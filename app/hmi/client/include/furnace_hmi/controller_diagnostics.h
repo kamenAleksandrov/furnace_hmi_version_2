@@ -28,6 +28,11 @@ extern "C" {
 #define FURNACE_HMI_CLIENT_HISTORY_ATTEMPTS 5U
 /** Entries the controller puts in one EVENT_HISTORY_PAGE. */
 #define FURNACE_HMI_CONTROLLER_HISTORY_PAGE 12U
+/**
+ * A filtered read searches this many of the newest entries of each log at most (WI-H13-c);
+ * provisional HMI value until the log capacities (furnace SD-22, PCB-25) are known.
+ */
+#define FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN 480U
 
 /* The reading state the client keeps (internal; see controller_diagnostics.c). */
 typedef struct {
@@ -52,6 +57,8 @@ typedef struct {
     /** The next page is due at once (not after a timeout). */
     bool history_ready;
     bool history_wanted;
+    /** The filter last asked for (WI-H13-c); the read in progress has its own in reading.filter. */
+    furnace_hmi_history_filter_t history_filter;
 
     /*
      * WI-H13: the recording settings (DIAG_CONFIG), read on request, one read at a time. A

@@ -419,7 +419,8 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
               recent.split('|').filter(s => /^Run \d+: started$/.test(s)).length >= 2, recent);
     assert.strictEqual(await evaluate('document.querySelector(".log-row .log-text").textContent === historyText(simulateHistory()[0])'), true);
     await evaluate('[...document.querySelectorAll(".log-toolbar button")].find(b=>b.textContent==="Alarms").click()');
-    assert.strictEqual(await evaluate('[...document.querySelectorAll(".log-row .log-text")].every(e=>/^Run \\d+: faulted, heating stopped$/.test(e.textContent))&&document.querySelectorAll(".log-row").length>0'), true);
+    // WI-H13-c: an alarm is the run's fault and the controller's fault entry.
+    assert.strictEqual(await evaluate('[...document.querySelectorAll(".log-row .log-text")].every(e=>/^(Run [0-9]+: faulted, heating stopped|(Over-temperature|Target not reached in time|Heating interlock|Temperature sensor fault): active)$/.test(e.textContent))&&document.querySelectorAll(".log-row").length>0'), true);
     // A faulted run is both a run and an alarm (owner 2026-11-20): Programs lists it too.
     assert.strictEqual(await evaluate('(()=>{const h=simulateHistory();return h.some(x=>x.code===20)&&h.filter(x=>x.code===20).every(x=>historyListed(x,"programs")&&historyListed(x,"alarms"))&&h.filter(x=>x.event===15).every(x=>historyListed(x,"system")&&!historyListed(x,"programs"))})()'), true);
     await evaluate('[...document.querySelectorAll(".log-toolbar button")].find(b=>b.textContent==="Maintenance").click()');
@@ -427,6 +428,33 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('logFilter="all";devicePage=0;render();document.querySelector(".log-row").click()');
     assert.match(await evaluate('document.getElementById("message-text").textContent'), /^\d+ \w+ \d{4} .+\n\n(Critical|General) log, entry \d+\nController start 42, \+\d+:\d\d:\d\d after start\n(Information|Warning|Error)\nEvent (11|15), parameters: [\d:, ]+$/);
     await evaluate('document.getElementById("message").close()');
+    // WI-H13-c (owner 2026-12-01): Filters, Clear, Summary and a fault entry's details, as LVGL.
+    const pick = label => evaluate(`[...document.querySelectorAll("#message-body button")].find(b=>b.textContent===${JSON.stringify(label)}).click()`);
+    const footerTap = label => evaluate(`[...document.querySelectorAll(".device-footer button")].find(b=>b.textContent===${JSON.stringify(label)}).click()`);
+    const apply = () => evaluate('[...document.querySelectorAll("#message-actions button")].find(b=>b.textContent==="Apply").click()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll(".device-footer button")].map(b=>b.textContent).slice(0,3).join("|")'), 'Filters|Summary|Refresh');
+    await footerTap('Filters');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#message-body .log-filter-row strong")].map(e=>e.textContent).join("|")'), 'Severity|Controller start|Run|Period');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#message-body .log-filter-row")][1].textContent'), 'Controller startAll startsThis startStart 41');
+    await pick('Error or above');
+    await apply();
+    assert.strictEqual(await evaluate('(()=>{const rows=[...document.querySelectorAll(".log-row")];return rows.length>0&&rows.every(r=>r.dataset.tone==="fault")&&document.querySelector(".log-filter-line span").textContent==="Showing: Error or above"})()'), true);
+    await evaluate('[...document.querySelectorAll(".log-filter-line button")].find(b=>b.textContent==="Clear").click()');
+    assert.strictEqual(await evaluate('document.querySelector(".log-filter-line")===null&&document.querySelectorAll(".log-row[data-tone=neutral]").length>0'), true);
+    await footerTap('Filters');
+    await pick('Start 41');
+    await apply();
+    assert.strictEqual(await evaluate('simulateHistory().filter(logListed).every(x=>x.boot===41)&&simulateHistory().some(x=>x.boot===42)&&document.querySelectorAll(".log-row").length>0'), true);
+    await evaluate('logFilters={sev:0,period:0,boot:0,run:null};logKind=null;render()');
+    await footerTap('Summary');
+    assert.strictEqual(await evaluate('(()=>{const rows=[...document.querySelectorAll(".log-row .log-text")].map(e=>e.textContent);return rows.length>0&&rows.every(r=>/ [(]([0-9]+ times|once)[)]$/.test(r))&&rows.some(r=>/^Run: started [(][0-9]+ times[)]$/.test(r))&&/event types/.test(document.querySelector(".device-footer span").textContent)})()'), true);
+    await evaluate('[...document.querySelectorAll(".log-row")].find(r=>/^Run: started/.test(r.querySelector(".log-text").textContent)).click()');
+    assert.strictEqual(await evaluate('/^[0-9]+ times in the entries read[\\n]First: .+[\\n]Last: .+[\\n]Highest severity: Information$/.test(document.getElementById("message-text").textContent)'), true);
+    await evaluate('[...document.querySelectorAll("#message-actions button")].find(b=>b.textContent==="Show entries").click()');
+    assert.strictEqual(await evaluate('!logSummary&&[...document.querySelectorAll(".log-row .log-text")].every(e=>/^Run [0-9]+: started$/.test(e.textContent))&&document.querySelector(".log-filter-line span").textContent==="Showing: Run: started"'), true);
+    await evaluate('logKind=null;logFilter="alarms";devicePage=0;render();[...document.querySelectorAll(".log-row")].find(r=>/: active$/.test(r.textContent)).click()');
+    assert.strictEqual(await evaluate('/^Source [0-9]+, class: (critical, latched|recoverable)[\\n]Consequence: heating stopped[\\n]Recorded value: 0[\\n]Now: not a current fault[\\n][\\n]/.test(document.getElementById("message-text").textContent)'), true);
+    await evaluate('document.getElementById("message").close();logFilter="all";devicePage=0;render()');
     // Health (M21-7c): as the controller reports it; the health thread is unknown, so the whole is too.
     await evaluate('deviceTab=\'health\';render()');
     assert.strictEqual(await evaluate('(()=>{const c=document.getElementById("content"),rows=[...c.querySelectorAll(".health-row")];return c.querySelector("h2").textContent+"|"+rows.length+"|"+rows[2].textContent+"|"+(c.scrollHeight<=c.clientHeight)})()'), 'Controller health: Unknown|10|Health threadUnknownDetail 0x0|true');

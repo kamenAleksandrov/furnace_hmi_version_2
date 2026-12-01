@@ -82,6 +82,9 @@ typedef struct {
         uint8_t result;
         uint64_t mono_base;
         uint64_t mono_step;
+        /* WI-H13-c: entry s has severity s % severity_cycle (0: always 0), in controller start boot. */
+        uint8_t severity_cycle;
+        uint32_t boot;
     } logs[3];
     /* Pages answered BUSY before the next one is served. */
     uint8_t busy_pages;
@@ -3057,6 +3060,24 @@ static void script_log(uint8_t log, uint32_t first, uint32_t next, uint64_t mono
     fx.logs[log - 1U].result = HISTORY_PAGE_OK;
     fx.logs[log - 1U].mono_base = mono_base;
     fx.logs[log - 1U].mono_step = mono_step;
+    fx.logs[log - 1U].severity_cycle = 0U;
+    fx.logs[log - 1U].boot = 1U;
+}
+
+/* The controller's scan bound of one query (interface "Diagnostics", fixture value). */
+#define HISTORY_SCAN_ENTRIES 64U
+
+/* Whether entry e of the scripted logs matches the request's filters, as the controller judges. */
+static bool history_matches(const struct furnace_wire_event_history_request *q,
+                            const struct furnace_wire_history_entry *e)
+{
+    if (e->severity < q->min_severity || (q->categories & (UINT32_C(1) << e->category)) == 0U) {
+        return false;
+    }
+    if (q->boot_id != 0U && e->boot_id != q->boot_id) {
+        return false;
+    }
+    return (q->from_ms == 0U && q->to_ms == 0U) || (e->mono_ms >= q->from_ms && e->mono_ms <= q->to_ms);
 }
 
 /* Answer the history request the client sent last, as the controller's paging does. */
@@ -3084,18 +3105,24 @@ static void answer_history(void)
         s = (q->from_sequence < fx.logs[index].first) ? fx.logs[index].first : q->from_sequence;
         p->evicted = s - q->from_sequence;
         s = (s >= fx.logs[index].first + fx.overlap) ? s - fx.overlap : fx.logs[index].first;
-        while (s < fx.logs[index].next && p->entries_count < q->max_entries) {
-            struct furnace_wire_history_entry *e = &p->entries[p->entries_count++];
+        for (uint32_t scanned = 0U;
+             s < fx.logs[index].next && p->entries_count < q->max_entries && scanned < HISTORY_SCAN_ENTRIES;
+             scanned++, s++) {
+            struct furnace_wire_history_entry *e = &p->entries[p->entries_count];
 
+            (void)memset(e, 0, sizeof(*e));
             e->log_sequence = s;
-            e->boot_id = 1U;
+            e->boot_id = fx.logs[index].boot;
             e->mono_ms = fx.logs[index].mono_base + (uint64_t)s * fx.logs[index].mono_step;
             e->event_id = (uint16_t)(10U + q->log);
             e->category = 1U;
+            e->severity = fx.logs[index].severity_cycle != 0U ? (uint8_t)(s % fx.logs[index].severity_cycle) : 0U;
             e->params_count = 1U;
             e->params[0].type = 6U;
             e->params[0].value = s;
-            s++;
+            if (history_matches(q, e)) {
+                p->entries_count++;
+            }
         }
         p->scanned_to = s;
         p->more = s < fx.logs[index].next;
@@ -3320,6 +3347,144 @@ static void history_keeps_the_newest_of_a_growing_log(void)
            "at capacity, marked as more held than read");
     EXPECT(h->entries[0].log_sequence == 30U + FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG - 1U,
            "the newest kept");
+    end();
+}
+
+/* ---- WI-H13-c: filtered history reads ------------------------------------------------------- */
+
+static void script_empty_logs_after(uint8_t first_empty)
+{
+    for (uint8_t log = first_empty; log <= 3U; log++) {
+        script_log(log, 0U, 0U, 0U, 1000U);
+    }
+}
+
+/* A filtered read asks the controller with the filter and finds the newest matches further back. */
+static void history_filtered_read(void)
+{
+    const furnace_hmi_controller_history_t *h = history();
+    const furnace_hmi_history_filter_t critical = { .min_severity = 3U };
+
+    begin_diagnostics("history: a filtered read");
+    script_log(1U, 0U, 200U, 0U, 1000U);
+    fx.logs[0].severity_cycle = 4U; /* entries 3, 7, ... 199 are CRITICAL: 50 of them */
+    script_empty_logs_after(2U);
+    EXPECT(furnace_hmi_controller_client_read_history_filtered(&fx.client, &critical), "a read starts");
+    advance(10U);
+    EXPECT(fx.last_history.min_severity == 3U && fx.last_history.boot_id == 0U &&
+               fx.last_history.from_ms == 0U && fx.last_history.to_ms == 0U &&
+               fx.last_history.categories == 0x3FEU,
+           "the extent asked with the filter");
+    answer_history();
+    EXPECT(fx.last_history.from_sequence == 0U && fx.last_history.min_severity == 3U,
+           "a filtered read searches the whole log, not only its newest entries");
+    serve_history();
+    EXPECT(h->state == FURNACE_HMI_HISTORY_READ && h->filter.min_severity == 3U,
+           "read, with the filter it was read with");
+    EXPECT(h->count == FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG && h->logs[0].truncated,
+           "the newest 40 matches kept, more held");
+    EXPECT(h->entries[0].log_sequence == 199U &&
+               h->entries[h->count - 1U].log_sequence == 199U - 4U * (FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG - 1U),
+           "newest matches first");
+    for (uint16_t i = 0U; i < h->count; i++) {
+        if (h->entries[i].severity < 3U) {
+            fail("only matching entries");
+            break;
+        }
+    }
+    end();
+}
+
+/* A filtered read searches the newest FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN entries of a log at most. */
+static void history_filtered_read_is_bounded(void)
+{
+    const furnace_hmi_controller_history_t *h = history();
+    const furnace_hmi_history_filter_t warnings = { .min_severity = 1U };
+    const uint32_t next = FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN + 100U;
+
+    begin_diagnostics("history: a filtered read is bounded");
+    script_log(1U, 0U, next, 0U, 1000U);
+    fx.logs[0].severity_cycle = 64U; /* one warning or more in 64 entries: sparse */
+    script_empty_logs_after(2U);
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &warnings);
+    advance(10U);
+    answer_history();
+    EXPECT(fx.last_history.from_sequence == next - FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN,
+           "from the newest span");
+    serve_history();
+    EXPECT(h->logs[0].state == FURNACE_HMI_HISTORY_LOG_READ && h->logs[0].truncated,
+           "read; older entries not searched are said");
+    EXPECT(h->count > 0U && h->entries[0].log_sequence == next - 1U, "the newest match found");
+    end();
+}
+
+/* Another filter while a read runs is read after it; the same one is not read twice. */
+static void history_filter_change_while_reading(void)
+{
+    const furnace_hmi_controller_history_t *h = history();
+    const furnace_hmi_history_filter_t errors = { .min_severity = 2U };
+    size_t sent;
+
+    begin_diagnostics("history: another filter while reading");
+    script_log(1U, 0U, 20U, 0U, 1000U);
+    fx.logs[0].severity_cycle = 4U;
+    script_empty_logs_after(2U);
+    (void)furnace_hmi_controller_client_read_history(&fx.client);
+    advance(10U);
+    answer_history();
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &errors);
+    advance(10U);
+    EXPECT(fx.last_history.min_severity == 0U, "the read in progress goes on");
+    serve_history();
+    EXPECT(h->filter.min_severity == 2U && h->state == FURNACE_HMI_HISTORY_READ && !h->reading,
+           "then the filtered one is read and shown");
+    EXPECT(h->count == 10U, "errors and critical entries only");
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &errors);
+    advance(10U);
+    sent = fx.history_sent;
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &errors);
+    advance(10U);
+    EXPECT(fx.history_sent == sent, "the same filter while reading: not asked again");
+    end();
+}
+
+/* Controller start and monotonic range go to the controller; a range needs a start. */
+static void history_filter_start_and_range(void)
+{
+    const furnace_hmi_controller_history_t *h = history();
+    const furnace_hmi_history_filter_t run = { .boot_id = 1U, .from_ms = 5000U, .to_ms = 9000U };
+    const furnace_hmi_history_filter_t no_start = { .from_ms = 5000U, .to_ms = 9000U };
+
+    begin_diagnostics("history: controller start and range");
+    script_log(1U, 0U, 30U, 0U, 1000U);
+    script_empty_logs_after(2U);
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &run);
+    advance(10U);
+    EXPECT(fx.last_history.boot_id == 1U && fx.last_history.from_ms == 5000U && fx.last_history.to_ms == 9000U,
+           "start and range asked");
+    serve_history();
+    EXPECT(h->count == 5U && h->entries[0].mono_ms == 9000U && h->entries[4].mono_ms == 5000U,
+           "both ends included");
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &no_start);
+    advance(10U);
+    EXPECT(fx.last_history.boot_id == 0U && fx.last_history.from_ms == 0U && fx.last_history.to_ms == 0U,
+           "a range without a start is not asked (the controller would refuse it)");
+    serve_history();
+    EXPECT(h->count == 30U && h->filter.from_ms == 0U, "read whole, and shown as read");
+    end();
+}
+
+/* A filtered read asked before the controller session is read in it, with its filter. */
+static void history_filter_survives_a_new_session(void)
+{
+    const furnace_hmi_history_filter_t critical = { .min_severity = 3U };
+
+    begin("history: a filter asked before the session");
+    (void)furnace_hmi_controller_client_read_history_filtered(&fx.client, &critical);
+    status_sequence = 10U;
+    synchronize(SESSION_A, status_sequence);
+    advance(10U);
+    EXPECT(fx.history_sent == 1U && fx.last_history.min_severity == 3U, "read in the session with its filter");
     end();
 }
 
@@ -4061,6 +4226,11 @@ int controller_client_tests_run(void)
     history_read_failed_keeps_what_came();
     history_kept_until_replaced();
     history_keeps_the_newest_of_a_growing_log();
+    history_filtered_read();
+    history_filtered_read_is_bounded();
+    history_filter_change_while_reading();
+    history_filter_start_and_range();
+    history_filter_survives_a_new_session();
     names_are_checked();
     library_listed_and_read();
     library_paged();

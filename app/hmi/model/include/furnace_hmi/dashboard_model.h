@@ -242,6 +242,8 @@ typedef struct {
     bool covered;
     uint32_t covered_repeats;
     uint32_t cover_exhaustions;
+    /** WI-H13-c: the entry's occurrences, as the controller counts them (Device log details). */
+    uint32_t occurrences;
 } furnace_hmi_fault_entry_t;
 
 typedef struct {

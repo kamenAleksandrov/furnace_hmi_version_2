@@ -226,6 +226,15 @@ uint32_t furnace_hmi_controller_client_library_generation(
  */
 bool furnace_hmi_controller_client_read_history(furnace_hmi_controller_client_t *client);
 
+/**
+ * Read the controller's event history with a filter (WI-H13-c): the controller searches the newest
+ * FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN entries of each log and the newest matches are kept. A
+ * read in progress with the same filter goes on; with another, this one is read after it. A
+ * monotonic range without a controller start is not asked. NULL is the whole history.
+ */
+bool furnace_hmi_controller_client_read_history_filtered(furnace_hmi_controller_client_t *client,
+                                                         const furnace_hmi_history_filter_t *filter);
+
 /** The controller's newest health report (M21-7c); valid until the next poll. */
 const furnace_hmi_controller_health_t *furnace_hmi_controller_client_health(
     const furnace_hmi_controller_client_t *client

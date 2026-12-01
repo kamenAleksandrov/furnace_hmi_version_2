@@ -714,7 +714,7 @@ ZTEST(controller_workflows, test_e_device_log_and_health)
            (unsigned int)(health.uptime_ms / 1000U), health.faults_active, health.faults_latched,
            health.faults_unacknowledged);
     do {
-        furnace_hmi_controller_link_read_history();
+        furnace_hmi_controller_link_read_history(NULL);
         k_msleep(500);
         zassert_true(wait_until(history_read), "the history is not read");
         run_seen = history_has(LOG_GENERAL, EVENT_RUN, true);
@@ -939,4 +939,68 @@ ZTEST(controller_workflows, test_i_run_records)
     zassert_equal(record.summary.sequence, records.summaries[0].sequence, "the record asked for");
     zassert_true(record.stage_count >= 1U, "a Manual session has its stage");
     zassert_true(record.trace_interval_ms > 0U, "the trace has an interval");
+}
+
+/* WI-H13-c: the controller searches the history by severity, controller start and monotonic range. */
+static furnace_hmi_history_filter_t asked_filter;
+
+static bool filtered_history_read(void)
+{
+    take_diagnostics();
+    return history.state == FURNACE_HMI_HISTORY_READ && !history.reading &&
+           history.filter.min_severity == asked_filter.min_severity && history.filter.boot_id == asked_filter.boot_id &&
+           history.filter.from_ms == asked_filter.from_ms && history.filter.to_ms == asked_filter.to_ms;
+}
+
+static void read_filtered(furnace_hmi_history_filter_t filter)
+{
+    asked_filter = filter;
+    furnace_hmi_controller_link_read_history(&filter);
+    zassert_true(wait_until(filtered_history_read), "the filtered history is not read");
+    for (uint8_t log = 0U; log < FURNACE_HMI_CONTROLLER_HISTORY_LOGS; log++) {
+        zassert_true(history.logs[log].state == FURNACE_HMI_HISTORY_LOG_READ ||
+                         history.logs[log].state == FURNACE_HMI_HISTORY_LOG_UNAVAILABLE,
+                     "log %u state %u: the controller refused the filter", log + 1U, history.logs[log].state);
+    }
+}
+
+ZTEST(controller_workflows, test_j_filtered_history)
+{
+    const int64_t end = k_uptime_get() + GENERAL_LOG_WAIT_MS;
+    uint16_t whole;
+
+    zassert_true(wait_until(health_reported), "no current health report");
+    /* Pages hold only stored entries: right after a start the boot record may not be written yet. */
+    do {
+        read_filtered((furnace_hmi_history_filter_t){0});
+        if (!history_has(LOG_CRITICAL, EVENT_BOOT, false)) {
+            k_msleep(2000);
+        }
+    } while (!history_has(LOG_CRITICAL, EVENT_BOOT, false) && k_uptime_get() < end);
+    whole = history.count;
+    zassert_true(history_has(LOG_CRITICAL, EVENT_BOOT, false), "no controller start in the whole history");
+
+    read_filtered((furnace_hmi_history_filter_t){.min_severity = 2U});
+    printk("workflow: filtered history: %u of %u entries error or above\n", history.count, whole);
+    zassert_true(history.count <= whole, "more entries than the whole history");
+    for (uint16_t i = 0U; i < history.count; i++) {
+        zassert_true(history.entries[i].severity >= 2U, "entry %u severity %u", i, history.entries[i].severity);
+    }
+
+    read_filtered((furnace_hmi_history_filter_t){.boot_id = health.boot_count});
+    printk("workflow: filtered history: %u entries of start %u\n", history.count, (unsigned int)health.boot_count);
+    zassert_true(history.count > 0U, "this start has no entries");
+    zassert_true(history_has(LOG_CRITICAL, EVENT_BOOT, false), "this start's boot record is missing");
+    for (uint16_t i = 0U; i < history.count; i++) {
+        zassert_equal(history.entries[i].boot_id, health.boot_count, "entry %u of another start", i);
+    }
+
+    /* The boot record is at the start of this start: a range from 0 to 1 min holds it, later ones not. */
+    read_filtered((furnace_hmi_history_filter_t){.boot_id = health.boot_count, .from_ms = 0U, .to_ms = 60000U});
+    printk("workflow: filtered history: %u entries in the first minute\n", history.count);
+    zassert_true(history_has(LOG_CRITICAL, EVENT_BOOT, false), "the boot record is not in the first minute");
+    for (uint16_t i = 0U; i < history.count; i++) {
+        zassert_true(history.entries[i].mono_ms <= 60000U, "entry %u at %u ms", i,
+                     (unsigned int)history.entries[i].mono_ms);
+    }
 }

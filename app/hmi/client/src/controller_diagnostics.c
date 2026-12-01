@@ -26,8 +26,11 @@
 
 /* Every diagnostic category the interface defines (bits 1..9). */
 #define HISTORY_ALL_CATEGORIES UINT32_C(0x000003FE)
-/* Pages of one log at most in one read: a bound, never reached with the newest entries. */
-#define HISTORY_MAX_PAGES 32U
+/*
+ * Pages of one log at most in one read: a bound, never reached with the newest entries, nor by a
+ * filtered read of its span (WI-H13-c: a page holds at least one entry unless the scan ends it).
+ */
+#define HISTORY_MAX_PAGES (FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN / FURNACE_HMI_CONTROLLER_HISTORY_PAGE + 8U)
 
 static bool elapsed(uint32_t now, uint32_t since, uint32_t interval)
 {
@@ -63,21 +66,45 @@ void furnace_hmi_diagnostics_discard(furnace_hmi_controller_diagnostics_t *d)
      */
     const bool history_wanted = d->history_wanted || d->history_step != HISTORY_IDLE;
     const bool config_wanted = d->config_wanted || d->config_pending;
+    /* The filter last asked for is the one the screen waits for, also for a read in flight. */
+    const furnace_hmi_history_filter_t history_filter = d->history_filter;
 
     furnace_hmi_diagnostics_init(d);
     d->health.retries = health_retries;
     d->history.retries = history_retries;
     d->recording.retries = config_retries;
     d->history_wanted = history_wanted;
+    d->history_filter = history_filter;
     d->config_wanted = config_wanted;
     d->generation = generation + 1U;
 }
 
-void furnace_hmi_diagnostics_request_history(furnace_hmi_controller_diagnostics_t *d)
+static bool filter_whole(const furnace_hmi_history_filter_t *f)
 {
-    if (d->history_step == HISTORY_IDLE) {
-        d->history_wanted = true;
+    return f->min_severity == 0U && f->boot_id == 0U && f->from_ms == 0U && f->to_ms == 0U;
+}
+
+static bool filter_same(const furnace_hmi_history_filter_t *a, const furnace_hmi_history_filter_t *b)
+{
+    return a->min_severity == b->min_severity && a->boot_id == b->boot_id && a->from_ms == b->from_ms &&
+           a->to_ms == b->to_ms;
+}
+
+void furnace_hmi_diagnostics_request_history(furnace_hmi_controller_diagnostics_t *d,
+                                             const furnace_hmi_history_filter_t *filter)
+{
+    furnace_hmi_history_filter_t asked = { 0 };
+
+    if (filter != NULL) {
+        asked = *filter;
     }
+    if (asked.boot_id == 0U) {
+        /* The monotonic time restarts at every boot: the controller refuses a range without one. */
+        asked.from_ms = 0U;
+        asked.to_ms = 0U;
+    }
+    d->history_filter = asked;
+    d->history_wanted = d->history_step == HISTORY_IDLE || !filter_same(&d->reading.filter, &asked);
 }
 
 /* ---- health ------------------------------------------------------------------------------- */
@@ -215,6 +242,7 @@ static void history_finish(furnace_hmi_controller_diagnostics_t *d)
     }
     d->history.count = kept;
     (void)memcpy(d->history.logs, r->logs, sizeof(d->history.logs));
+    d->history.filter = r->filter;
     d->history.state = FURNACE_HMI_HISTORY_READ;
     d->history.reading = false;
     d->history.interrupted = false;
@@ -240,6 +268,7 @@ static void history_next_log(furnace_hmi_controller_diagnostics_t *d)
 static void history_start(furnace_hmi_controller_diagnostics_t *d)
 {
     d->history_wanted = false;
+    d->reading.filter = d->history_filter;
     d->reading.count = 0U;
     (void)memset(d->reading.logs, 0, sizeof(d->reading.logs));
     d->history_log = 0U;
@@ -304,6 +333,10 @@ static void history_request(const furnace_hmi_controller_diagnostics_t *d,
     q->from_sequence = (d->history_step == HISTORY_PROBE) ? 0U : d->history_cursor;
     q->max_entries = (d->history_step == HISTORY_PROBE) ? 1U : FURNACE_HMI_CONTROLLER_HISTORY_PAGE;
     q->categories = HISTORY_ALL_CATEGORIES;
+    q->min_severity = d->reading.filter.min_severity;
+    q->boot_id = d->reading.filter.boot_id;
+    q->from_ms = d->reading.filter.from_ms;
+    q->to_ms = d->reading.filter.to_ms;
 }
 
 /* Keep an entry of the log being read; at the log's capacity its oldest goes. */
@@ -379,10 +412,15 @@ void furnace_hmi_diagnostics_on_history_page(furnace_hmi_controller_diagnostics_
             history_next_log(d);
             return;
         }
-        l->truncated = held > FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG;
-        d->history_cursor = l->truncated
-                                ? p->next_sequence - FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG
-                                : p->first_retained;
+        /*
+         * The whole history: its newest entries. Filtered (WI-H13-c): the matches can lie further
+         * back, so the newest span is searched and its newest matches kept (history_keep).
+         */
+        const uint32_t span = filter_whole(&d->reading.filter) ? FURNACE_HMI_CONTROLLER_HISTORY_PER_LOG
+                                                               : FURNACE_HMI_CLIENT_HISTORY_FILTER_SPAN;
+
+        l->truncated = held > span;
+        d->history_cursor = l->truncated ? p->next_sequence - span : p->first_retained;
         d->history_step = HISTORY_PAGE;
         d->history_ready = true;
         return;

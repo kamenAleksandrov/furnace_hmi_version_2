@@ -1,5 +1,24 @@
 # Project status
 
+**Fact (2026-12-01, furnace WI-H13-c1 Device log filters, Summary and fault details, draft):** the owner chose on 2026-12-01 (ADR-0020): a Filters dialog beside the group tabs, a List/Summary toggle, and fault details that say whether the fault is current. Stacked on WI-H13-b2 (#34).
+- **Client:** `furnace_hmi_controller_client_read_history_filtered` asks the controller with severity, controller start and a monotonic range (`EVENT_HISTORY_REQUEST` fields since 0.15.0). A filtered read searches the newest 480 entries of each log (provisional) and keeps the newest matches. A different filter asked during a read is read after it. A range without a start is not asked. The fault list now carries each entry's `occurrences`.
+- **Screens:**
+  - The Device log footer has Filters, Summary and Refresh.
+  - Filters sets severity, controller start (all, this start, earlier starts read), run (the newest runs read; a run lasts until the next run of its start begins) and period (24 h, 7 days, 30 days on the controller's clock; undated entries left out and said).
+  - The filters in use are named above the list with Clear.
+  - The screens judge every filter on what they show, so the list matches while a read runs and in the labs.
+  - Summary lists each event once (same event and subject: a run's event code, a fault's ID, source and transition) with its count. A tap gives first, last and highest severity, and Show entries lists them.
+  - A fault entry's details give source, class, consequence, the recorded value and whether the fault is active, latched, listed or no longer current, with the controller's occurrence count.
+  - The fault transitions 10 and 11 (WI-F03 cover) are named.
+- **Labs and web demo:** the simulated history now has two controller starts and a controller fault entry for each simulated alarm.
+- **Checks:**
+  - Five client scenarios: filtered read, bounded span, filter change while reading, start and range, filter before the session.
+  - `furnace_hmi_operator_log_filters_check` (1400-1432) on the desktop and in Zephyr.
+  - Web smoke Filters, Summary and fault-detail assertions.
+  - UI lab captures `device-log-filters`, `device-log-filtered` and `device-log-summary`.
+  - Client workflow `test_j_filtered_history` against firmware `link_pty`.
+- **Open:** the health dashboard (WI-H13-c2); export (SD-25); the filter span and the per-log window are provisional (furnace SD-22, PCB-25).
+
 **Fact (2026-11-30, furnace WI-H13-b2 Programs > Run history, draft):** the controller's stored run records are viewed under Programs, placed there by the owner on 2026-11-30 (ADR-0020). Stacked on WI-H13-b1 (#33).
 - **Screens:** Programs > Run history lists the runs, newest first, with start, name, outcome and duration. A run opens by its sequence, with two views:
   - **Trace:** the trace chart and the run's facts;

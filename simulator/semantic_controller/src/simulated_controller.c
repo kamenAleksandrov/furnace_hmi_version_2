@@ -298,6 +298,7 @@ static void fill_fault_entries(furnace_hmi_simulator_t *simulator)
             .fault_id = fault_id, .source = 0U, .active = true, .latched = !decision,
             .acknowledged = false, .continuable = decision,
             .recovery = decision ? FURNACE_HMI_FAULT_RECOVERY_RESUME : FURNACE_HMI_FAULT_RECOVERY_OPERATOR,
+            .occurrences = 1U,
         };
     }
     /* WI-F03: a Continue covered this one for the run (its cover used up), and an earlier run's another. */
@@ -306,11 +307,11 @@ static void fill_fault_entries(furnace_hmi_simulator_t *simulator)
         state->faults[state->fault_count++] = (furnace_hmi_fault_entry_t) {
             .fault_id = SIM_FAULT_LAG, .source = 0U, .active = false, .latched = false, .acknowledged = true,
             .recovery = FURNACE_HMI_FAULT_RECOVERY_RESUME,
-            .covered = true, .covered_repeats = 3U, .cover_exhaustions = 1U,
+            .covered = true, .covered_repeats = 3U, .cover_exhaustions = 1U, .occurrences = 4U,
         };
         state->faults[state->fault_count++] = (furnace_hmi_fault_entry_t) {
             .fault_id = SIM_FAULT_TARGET_WAIT, .source = 0U, .active = false, .latched = true, .acknowledged = true,
-            .recovery = FURNACE_HMI_FAULT_RECOVERY_OPERATOR, .covered_repeats = 2U,
+            .recovery = FURNACE_HMI_FAULT_RECOVERY_OPERATOR, .covered_repeats = 2U, .occurrences = 3U,
         };
     }
     state->fault_total = state->fault_count;

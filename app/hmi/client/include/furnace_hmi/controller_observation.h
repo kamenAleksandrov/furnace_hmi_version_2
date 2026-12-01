@@ -75,6 +75,8 @@ typedef struct {
     /** Repeats a cover released, and cover budgets used up, since the entry exists. */
     uint32_t covered_repeats;
     uint32_t cover_exhaustions;
+    /** WI-H13-c: the entry's occurrences, as the controller counts them. */
+    uint32_t occurrences;
 } furnace_hmi_controller_fault_t;
 
 /** Warning codes of one START_PROPOSAL (wire format). */
