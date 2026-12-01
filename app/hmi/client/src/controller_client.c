@@ -1357,6 +1357,8 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
     o->unacknowledged_faults = s->fault_status.unacknowledged_count;
     o->session_fresh = s->controller.session_fresh;
     o->store_readiness = s->controller.store_readiness;
+    o->storage = s->controller.storage;
+    o->log_persistent = s->controller.log_persistent;
     o->execution_active = s->lifecycle.execution_active;
     o->heating_authorized = s->lifecycle.heating_authorized;
     o->navigation_permitted = s->lifecycle.navigation_permitted;

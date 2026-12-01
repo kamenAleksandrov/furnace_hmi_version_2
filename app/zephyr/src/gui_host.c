@@ -38,6 +38,7 @@ bool furnace_hmi_gui_host_init(furnace_hmi_gui_host_t *host, lv_obj_t *parent, u
     /* Nothing read and nothing reported yet. */
     (void)furnace_hmi_operator_screens_set_diagnostics(&host->screens, &host->health,
                                                         &host->history);
+    (void)furnace_hmi_operator_screens_set_conditions(&host->screens, &host->conditions);
     (void)furnace_hmi_operator_screens_set_recording(&host->screens, &host->shown_recording);
     (void)furnace_hmi_operator_screens_set_run_records(&host->screens, &host->run_records, &host->run_record);
     host->last_taken = now_ms;
@@ -70,6 +71,8 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
 
         furnace_hmi_controller_dashboard_state(&host->observation, &host->status);
         (void)furnace_hmi_operator_screens_update(&host->screens, &host->status);
+        furnace_hmi_controller_conditions(&host->observation, &host->conditions);
+        (void)furnace_hmi_operator_screens_set_conditions(&host->screens, &host->conditions);
         furnace_hmi_operator_limits_from_controller(&host->observation, &new_limits,
                                                     &new_reference);
         if (!furnace_hmi_operator_program_limits_equal(&new_limits, &host->limits) ||

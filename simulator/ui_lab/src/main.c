@@ -939,6 +939,17 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
     context->explorer.device_tab = 5U;
     if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_DEVICE) ||
         capture_frame(display, context, directory, "device-health")) { return 6; }
+    /* WI-H13-c2: each section of the health dashboard (health_section: section + 1). */
+    static const char *const health_sections[] = {
+        "device-health-sensors", "device-health-runtime", "device-health-communication",
+        "device-health-storage", "device-health-maintenance",
+    };
+    for (uint8_t section = 0U; section < sizeof(health_sections) / sizeof(health_sections[0]); ++section) {
+        context->explorer.health_section = (uint8_t)(section + 1U);
+        if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_DEVICE) ||
+            capture_frame(display, context, directory, health_sections[section])) { return 6; }
+    }
+    context->explorer.health_section = 0U;
     furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
     furnace_hmi_dashboard_state_t stale_state =
         *furnace_hmi_simulator_state(&context->simulator);
@@ -950,6 +961,12 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
     /* Losing the link raises the Connection lost alert; capture it, then close it. */
     if (context->explorer.modal == NULL || capture_frame(display, context, directory, "alert-link-lost") ||
         !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_CLOSE)) { return 6; }
+    /* WI-H13-c2: the longest section, last reported: every part still fits. */
+    context->explorer.device_tab = 5U;
+    context->explorer.health_section = 2U;
+    if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_DEVICE) ||
+        capture_frame(display, context, directory, "device-health-runtime-stale")) { return 6; }
+    context->explorer.health_section = 0U;
     context->explorer.device_tab = 0U;
     if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_DEVICE)) { return 3; }
     if (capture_frame(display, context, directory, "device-stale")) { return 6; }

@@ -250,6 +250,9 @@ typedef struct {
     uint8_t unacknowledged_faults;
     bool session_fresh;
     uint8_t store_readiness;
+    /** What the start found in storage (NONE 0, OK 1, DAMAGED 2, WRITE_FAILED 3) and whether the logs persist (WI-H13-c2). */
+    uint8_t storage;
+    bool log_persistent;
     bool execution_active;
     bool heating_authorized;
     /** The controller's lifecycle decides navigation, never a local flag (interface: Lifecycle). */

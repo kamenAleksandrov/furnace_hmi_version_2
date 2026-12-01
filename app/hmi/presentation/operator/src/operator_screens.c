@@ -211,6 +211,8 @@ typedef enum {
     OPERATOR_ACTION_DEVICE_NEXT,
     OPERATOR_ACTION_DEVICE_COMPONENT,
     OPERATOR_ACTION_DEVICE_BACK,
+    /* WI-H13-c2: a health section opened from the dashboard (value: the section). */
+    OPERATOR_ACTION_HEALTH_SECTION,
     OPERATOR_ACTION_DEVICE_PART_INFO,
     OPERATOR_ACTION_DEVICE_TASK,
     OPERATOR_ACTION_DEVICE_NOTICE,
@@ -6264,6 +6266,8 @@ static lv_obj_t *create_card_head(lv_obj_t *card, const operator_card_t *spec)
     if (head == NULL) {
         return NULL;
     }
+    /* A tap on the label row is the card's (LVGL makes a plain container clickable). */
+    lv_obj_remove_flag(head, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_width(head, lv_pct(100));
     lv_obj_set_height(head, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
@@ -6294,6 +6298,7 @@ static lv_obj_t *create_card_spacer(lv_obj_t *card)
 {
     lv_obj_t *spacer = create_transparent_container(card);
     if (spacer != NULL) {
+        lv_obj_remove_flag(spacer, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_width(spacer, lv_pct(100));
         lv_obj_set_height(spacer, 0);
         lv_obj_set_flex_grow(spacer, 1);
@@ -6564,7 +6569,7 @@ static bool device_add_toolbar(
         if (back_button == NULL) {
             return false;
         }
-        lv_obj_set_width(back_button, 64);
+        lv_obj_set_width(back_button, 95); /* the arrow and "Back", as Run history's */
     }
     lv_obj_t *heading = create_label(toolbar, title, &furnace_hmi_font_semibold_20, OPERATOR_TEXT);
     if (heading == NULL) {
@@ -7631,6 +7636,15 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
 #define SIMULATED_BOOT 42U
 #define SIMULATED_UPTIME_MS UINT64_C(12300000)
 #define SIMULATED_SERVICE_S (128U * 3600U)
+/* WI-H13-c2: simulation values in the controller's codes (interface, Diagnostics; SENS-08; FAULT-12). */
+#define SIMULATED_THREAD_FLAGS 0x5U          /* liveness judged, stack measured, margin fine */
+#define SIMULATED_CONFIGURATION_DETAIL 0x201U /* configuration VALID, settings STORED */
+#define SIMULATED_MEASUREMENT_QUALIFIED 1U
+#define SIMULATED_MEASUREMENT_INVALID 4U
+#define SIMULATED_STORAGE_OK 1U
+#define SIMULATED_STORE_READY 3U
+#define SIMULATED_PROTOCOL_MAJOR 0U
+#define SIMULATED_PROTOCOL_MINOR 17U
 
 static bool simulated_run_start(uint8_t type)
 {
@@ -7788,11 +7802,40 @@ static void simulate_health(furnace_hmi_operator_screens_t *explorer)
         health->subsystems[index].subsystem = (uint8_t)(index + 1U);
         health->subsystems[index].state = index == 2U ? FURNACE_HMI_HEALTH_UNKNOWN : FURNACE_HMI_HEALTH_OK;
     }
+    /* WI-H13-c2: details as the controller gives them: threads judged with their stack measured,
+     * the health thread never judged, the configuration valid with stored settings. */
+    for (uint8_t index = 1U; index <= 4U; ++index) {
+        health->subsystems[index].detail = index == 2U ? 0U : SIMULATED_THREAD_FLAGS;
+    }
+    health->subsystems[7].detail = SIMULATED_CONFIGURATION_DETAIL;
     if (state != NULL && state->faults_known) {
         health->faults_active = state->fault_count;
     }
     health->service_valid = true;
     health->service_s = SIMULATED_SERVICE_S;
+}
+
+/* WI-H13-c2: the lab controller's measurement, storage and this display's link. A sensor fault
+ * makes the measurement invalid; otherwise it is qualified. */
+static void simulate_conditions(furnace_hmi_operator_screens_t *explorer)
+{
+    furnace_hmi_controller_conditions_t *c = &explorer->simulated_conditions;
+    const furnace_hmi_dashboard_state_t *state = explorer->state;
+
+    (void)memset(c, 0, sizeof(*c));
+    c->link = state != NULL ? (uint8_t)state->availability : (uint8_t)FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE;
+    if (c->link == FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE) {
+        return;
+    }
+    c->status_known = true;
+    c->measurement_state = state->fault_kind == FURNACE_HMI_FAULT_KIND_SENSOR ? SIMULATED_MEASUREMENT_INVALID
+                                                                             : SIMULATED_MEASUREMENT_QUALIFIED;
+    c->storage = SIMULATED_STORAGE_OK;
+    c->log_persistent = true;
+    c->store_readiness = SIMULATED_STORE_READY;
+    c->protocol_known = true;
+    c->protocol_major = SIMULATED_PROTOCOL_MAJOR;
+    c->protocol_minor = SIMULATED_PROTOCOL_MINOR;
 }
 
 /* With simulated answers, the Device log and Health show the lab's simulation. */
@@ -7803,8 +7846,10 @@ static void simulate_diagnostics(furnace_hmi_operator_screens_t *explorer)
     }
     simulate_history(explorer);
     simulate_health(explorer);
+    simulate_conditions(explorer);
     explorer->history = &explorer->simulated_history;
     explorer->health = &explorer->simulated_health;
+    explorer->conditions = &explorer->simulated_conditions;
 }
 
 /* An entry's details: when, which log and entry, the controller start, severity and raw parameters. */
@@ -7908,7 +7953,9 @@ static bool log_show_kind(furnace_hmi_operator_screens_t *explorer, uint16_t ind
                        ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_SHOW), OPERATOR_TONE_PRIMARY);
 }
 
-/* ---- M21-7c: the controller's health ------------------------------------------------------- */
+/* ---- M21-7c, WI-H13-c2: the controller's health as a dashboard of sections ----------------- */
+
+static void device_card_status(operator_card_t *card, const char *text, operator_status_t status);
 
 static operator_status_t health_status(uint8_t state)
 {
@@ -7917,52 +7964,146 @@ static operator_status_t health_status(uint8_t state)
          : state == FURNACE_HMI_HEALTH_FAULT ? OPERATOR_STATUS_FAULT : OPERATOR_STATUS_NEUTRAL;
 }
 
-/* Unknown is never shown as healthy (DIAG-09): an unknown code reads as unknown. */
-static const char *health_state_text(uint8_t state)
+static const furnace_hmi_ui_string_id_t health_section_names[OPERATOR_HEALTH_SECTIONS] = {
+    FURNACE_HMI_UI_STRING_HEALTH_SECTION_1, FURNACE_HMI_UI_STRING_HEALTH_SECTION_2,
+    FURNACE_HMI_UI_STRING_HEALTH_SECTION_3, FURNACE_HMI_UI_STRING_HEALTH_SECTION_4,
+    FURNACE_HMI_UI_STRING_HEALTH_SECTION_5,
+};
+
+static operator_health_inputs_t health_inputs(const furnace_hmi_operator_screens_t *explorer)
 {
-    static const furnace_hmi_ui_string_id_t states[] = {
-        FURNACE_HMI_UI_STRING_HEALTH_STATE_0, FURNACE_HMI_UI_STRING_HEALTH_STATE_1,
-        FURNACE_HMI_UI_STRING_HEALTH_STATE_2, FURNACE_HMI_UI_STRING_HEALTH_STATE_3,
+    const operator_health_inputs_t inputs = {
+        .health = explorer->health,
+        .conditions = explorer->conditions,
+        .recording = explorer->recording,
+        .state = explorer->state,
     };
-    return ui_string(states[state < sizeof(states) / sizeof(states[0]) ? state : 0U]);
+    return inputs;
 }
 
-/* One subsystem: its name and state on a line, its detail below; the edge takes its state. */
-static bool health_add_subsystem(lv_obj_t *parent, const furnace_hmi_controller_subsystem_t *subsystem, bool stale)
+/* Last reported, not current: the states keep their words but lose their colours (ADR-0020). */
+static bool health_is_stale(const furnace_hmi_operator_screens_t *explorer)
 {
-    char name_buffer[48];
-    char detail[64];
-    const operator_status_t status = stale ? OPERATOR_STATUS_NEUTRAL : health_status(subsystem->state);
+    return !explorer->health->current ||
+           (explorer->state != NULL && explorer->state->availability != FURNACE_HMI_STATE_AVAILABILITY_CURRENT);
+}
+
+/* One part: its name and state on a line, its detail below; the edge takes its state. A fact has
+ * no state: its value is the line below, in the text colour. */
+static bool health_add_row(lv_obj_t *parent, const operator_health_row_t *part, bool stale)
+{
+    const bool fact = part->state == OPERATOR_HEALTH_FACT;
+    const operator_status_t status = stale || fact ? OPERATOR_STATUS_NEUTRAL : health_status(part->state);
     lv_obj_t *row = create_panel(parent, false);
     if (row == NULL) {
         return false;
     }
-    operator_theme_edge(row, status_tone(status), OPERATOR_EDGE_LEFT);
-    lv_obj_set_size(row, lv_pct(49), 40);
+    operator_theme_edge(row, fact ? OPERATOR_TONE_FLAT : status_tone(status), OPERATOR_EDGE_LEFT);
+    /* 38 px: Runtime's eight rows fit 800 x 480. */
+    lv_obj_set_size(row, lv_pct(100), 38);
     lv_obj_set_style_pad_hor(row, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(row, 1, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_row(row, 0, LV_PART_MAIN);
     lv_obj_set_layout(row, LV_LAYOUT_GRID);
     static const int32_t columns[] = { LV_GRID_FR(1), LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     static const int32_t rows[] = { LV_GRID_CONTENT, LV_GRID_CONTENT, LV_GRID_TEMPLATE_LAST };
     lv_obj_set_grid_dsc_array(row, columns, rows);
-    operator_subsystem_detail(subsystem, detail, sizeof(detail));
-    lv_obj_t *name = create_label(row, operator_subsystem_name(subsystem->subsystem, name_buffer, sizeof(name_buffer)),
-                                  &furnace_hmi_font_semibold_14, OPERATOR_TEXT);
-    lv_obj_t *state = create_label(row, health_state_text(subsystem->state), &furnace_hmi_font_semibold_14,
-                                   status == OPERATOR_STATUS_NEUTRAL ? OPERATOR_MUTED : status_color(status));
-    lv_obj_t *caption = create_label(row, detail, &furnace_hmi_font_regular_13, OPERATOR_MUTED);
-    if (name == NULL || state == NULL || caption == NULL) {
+    lv_obj_t *name = create_label(row, part->name, &furnace_hmi_font_semibold_14, OPERATOR_TEXT);
+    lv_obj_t *caption = create_label(row, part->detail, &furnace_hmi_font_regular_13,
+                                     fact ? OPERATOR_TEXT : OPERATOR_MUTED);
+    if (name == NULL || caption == NULL) {
         return false;
     }
+    /* One line each, ending in dots: LONG_DOT needs a fixed height. */
+    lv_obj_set_height(name, lv_font_get_line_height(&furnace_hmi_font_semibold_14));
+    lv_obj_set_height(caption, lv_font_get_line_height(&furnace_hmi_font_regular_13));
     lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
     lv_label_set_long_mode(caption, LV_LABEL_LONG_DOT);
-    lv_obj_set_grid_cell(name, LV_GRID_ALIGN_STRETCH, 0, 1, LV_GRID_ALIGN_CENTER, 0, 1);
-    lv_obj_set_grid_cell(state, LV_GRID_ALIGN_END, 1, 1, LV_GRID_ALIGN_CENTER, 0, 1);
+    lv_obj_set_grid_cell(name, LV_GRID_ALIGN_STRETCH, 0, fact ? 2 : 1, LV_GRID_ALIGN_CENTER, 0, 1);
     lv_obj_set_grid_cell(caption, LV_GRID_ALIGN_STRETCH, 0, 2, LV_GRID_ALIGN_CENTER, 1, 1);
+    if (!fact) {
+        lv_obj_t *state = create_label(row, operator_health_state_text(part->state), &furnace_hmi_font_semibold_14,
+                                       status == OPERATOR_STATUS_NEUTRAL ? OPERATOR_MUTED : status_color(status));
+        if (state == NULL) {
+            return false;
+        }
+        lv_obj_set_grid_cell(state, LV_GRID_ALIGN_END, 1, 1, LV_GRID_ALIGN_CENTER, 0, 1);
+    }
     return true;
 }
 
+/* The overall state's heading (with Back in a section), "last reported" and the fault counts. */
+static bool health_add_heading(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body, const char *title,
+                               bool back, bool stale)
+{
+    if (!device_add_toolbar(explorer, body, title, back, false, 0U)) {
+        return false;
+    }
+    if (!stale) {
+        return true;
+    }
+    /* In a section the note ends the toolbar's row, so every part still fits below it. */
+    lv_obj_t *note = create_label(back ? lv_obj_get_child(body, -1) : body, ui_string(FURNACE_HMI_UI_STRING_HEALTH_STALE),
+                                  &furnace_hmi_font_regular_13, OPERATOR_MUTED);
+    return note != NULL;
+}
+
+static bool health_add_faults(lv_obj_t *body, const furnace_hmi_controller_health_t *health)
+{
+    char faults[32];
+    char faults_detail[64];
+    char faults_line[128];
+
+    (void)snprintf(faults, sizeof(faults), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_FORMAT),
+                   (unsigned int)health->faults_active);
+    (void)snprintf(faults_detail, sizeof(faults_detail), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_DETAIL_FORMAT),
+                   (unsigned int)health->faults_latched, (unsigned int)health->faults_unacknowledged);
+    /* The fault counts on one line (the entries themselves are in the Faults dialog). */
+    (void)snprintf(faults_line, sizeof(faults_line), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_LINE_FORMAT),
+                   ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS), faults, faults_detail);
+    return create_label(body, faults_line, &furnace_hmi_font_regular_14,
+                        health->faults_active > 0U ? status_color(OPERATOR_STATUS_FAULT) : OPERATOR_TEXT) != NULL;
+}
+
+/* One section: its parts with their details, Back to the dashboard. */
+static bool device_build_health_section(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body,
+                                        operator_health_section_t section)
+{
+    const operator_health_inputs_t inputs = health_inputs(explorer);
+    const bool stale = health_is_stale(explorer);
+    operator_health_summary_t summary;
+    operator_health_row_t parts[OPERATOR_HEALTH_ROWS];
+    char title[96];
+
+    operator_health_summary(section, &inputs, &summary);
+    if (summary.state == OPERATOR_HEALTH_FACT) {
+        (void)snprintf(title, sizeof(title), "%s", ui_string(health_section_names[section]));
+    } else {
+        (void)snprintf(title, sizeof(title), ui_string(FURNACE_HMI_UI_STRING_HEALTH_PART_FORMAT),
+                       ui_string(health_section_names[section]), summary.state_text);
+    }
+    if (!health_add_heading(explorer, body, title, true, stale)) {
+        return false;
+    }
+    lv_obj_t *list = create_transparent_container(body);
+    if (list == NULL) {
+        return false;
+    }
+    lv_obj_set_width(list, lv_pct(100));
+    lv_obj_set_height(list, 0);
+    lv_obj_set_flex_grow(list, 1);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list, 3, LV_PART_MAIN);
+    const uint8_t count = operator_health_rows(section, &inputs, parts, OPERATOR_HEALTH_ROWS);
+    for (uint8_t index = 0U; index < count; ++index) {
+        if (!health_add_row(list, &parts[index], stale)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The dashboard: the overall state, the fault counts and a card per section; a tap opens it. */
 static bool device_build_health(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body)
 {
     const furnace_hmi_controller_health_t *health = explorer->health;
@@ -7971,89 +8112,42 @@ static bool device_build_health(furnace_hmi_operator_screens_t *explorer, lv_obj
         return device_add_toolbar(explorer, body, ui_string(FURNACE_HMI_UI_STRING_HEALTH_TITLE), false, false, 0U) &&
                device_add_empty(body, ui_string(FURNACE_HMI_UI_STRING_HEALTH_NOT_REPORTED));
     }
+    if (explorer->health_section > 0U && explorer->health_section <= OPERATOR_HEALTH_SECTIONS) {
+        return device_build_health_section(explorer, body, (operator_health_section_t)(explorer->health_section - 1U));
+    }
+    explorer->health_section = 0U;
     (void)snprintf(overall, sizeof(overall), "%s: %s", ui_string(FURNACE_HMI_UI_STRING_HEALTH_TITLE),
-                   health_state_text(health->overall));
-    if (!device_add_toolbar(explorer, body, overall, false, false, 0U)) {
+                   operator_health_state_text(health->overall));
+    const bool stale = health_is_stale(explorer);
+    if (!health_add_heading(explorer, body, overall, false, stale) || !health_add_faults(body, health)) {
         return false;
     }
-    const bool stale = !health->current ||
-        (explorer->state != NULL && explorer->state->availability != FURNACE_HMI_STATE_AVAILABILITY_CURRENT);
-    if (stale && create_label(body, ui_string(FURNACE_HMI_UI_STRING_HEALTH_STALE), &furnace_hmi_font_regular_13,
-                              OPERATOR_MUTED) == NULL) {
-        return false;
-    }
-
-    char uptime[32];
-    char starts[16];
-    char reset[48];
-    char faults[32];
-    char faults_detail[64];
-    char faults_line[128];
-    char service[32];
-    const uint64_t minutes = health->uptime_ms / 60000U;
-    (void)snprintf(uptime, sizeof(uptime), ui_string(FURNACE_HMI_UI_STRING_HEALTH_UPTIME_FORMAT),
-                   (unsigned int)(minutes / 60U > UINT32_MAX ? UINT32_MAX : minutes / 60U),
-                   (unsigned int)(minutes % 60U));
-    (void)snprintf(starts, sizeof(starts), "%u", (unsigned int)health->boot_count);
-    if (health->reset_cause_known) {
-        (void)snprintf(reset, sizeof(reset), ui_string(FURNACE_HMI_UI_STRING_HEALTH_RESET_FORMAT),
-                       (unsigned int)health->reset_cause);
-    }
-    else {
-        (void)snprintf(reset, sizeof(reset), "%s", ui_string(FURNACE_HMI_UI_STRING_HEALTH_RESET_UNKNOWN));
-    }
-    (void)snprintf(faults, sizeof(faults), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_FORMAT),
-                   (unsigned int)health->faults_active);
-    (void)snprintf(faults_detail, sizeof(faults_detail), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_DETAIL_FORMAT),
-                   (unsigned int)health->faults_latched, (unsigned int)health->faults_unacknowledged);
-    if (health->service_valid) {
-        (void)snprintf(service, sizeof(service), ui_string(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT),
-                       (unsigned int)(health->service_s / 3600U));
-    }
-    else {
-        (void)snprintf(service, sizeof(service), "%s", ui_string(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_UNKNOWN));
-    }
-    /* The fault counts on one line (the entries themselves are in the Faults dialog). */
-    (void)snprintf(faults_line, sizeof(faults_line), ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_LINE_FORMAT),
-                   ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS), faults, faults_detail);
-    if (create_label(body, faults_line, &furnace_hmi_font_regular_14,
-                     health->faults_active > 0U ? status_color(OPERATOR_STATUS_FAULT) : OPERATOR_TEXT) == NULL) {
-        return false;
-    }
-    lv_obj_t *grid = create_card_grid(body, 4U, 1U);
+    lv_obj_t *grid = create_card_grid(body, 3U, 2U);
     if (grid == NULL) {
         return false;
     }
-    lv_obj_set_flex_grow(grid, 0);
-    lv_obj_set_height(grid, 62);
-    const operator_card_t facts[] = {
-        { .label = ui_string(FURNACE_HMI_UI_STRING_HEALTH_UPTIME), .value = uptime, .edge = OPERATOR_TONE_FLAT,
-          .column = 0U, .value_font = &furnace_hmi_font_semibold_18 },
-        { .label = ui_string(FURNACE_HMI_UI_STRING_HEALTH_STARTS), .value = starts, .edge = OPERATOR_TONE_FLAT,
-          .column = 1U, .value_font = &furnace_hmi_font_semibold_18 },
-        { .label = ui_string(FURNACE_HMI_UI_STRING_HEALTH_RESET), .value = reset, .edge = OPERATOR_TONE_FLAT,
-          .column = 2U, .value_font = &furnace_hmi_font_semibold_18 },
-        { .label = ui_string(FURNACE_HMI_UI_STRING_HEALTH_SERVICE), .value = service, .edge = OPERATOR_TONE_FLAT,
-          .column = 3U, .value_font = &furnace_hmi_font_semibold_18 },
-    };
-    for (size_t index = 0U; index < sizeof(facts) / sizeof(facts[0]); ++index) {
-        if (create_card(explorer, grid, &facts[index]) == NULL) {
-            return false;
+    const operator_health_inputs_t inputs = health_inputs(explorer);
+    for (uint8_t section = 0U; section < OPERATOR_HEALTH_SECTIONS; ++section) {
+        operator_health_summary_t summary;
+
+        operator_health_summary((operator_health_section_t)section, &inputs, &summary);
+        operator_card_t card = {
+            .label = ui_string(health_section_names[section]),
+            .value = summary.line,
+            .caption = summary.caption,
+            .edge = OPERATOR_TONE_FLAT,
+            .action = OPERATOR_ACTION_HEALTH_SECTION,
+            .action_value = section,
+            .column = (uint8_t)(section % 3U),
+            .row = (uint8_t)(section / 3U),
+            .value_font = &furnace_hmi_font_semibold_14,
+        };
+        if (summary.state != OPERATOR_HEALTH_FACT) {
+            device_card_status(&card, summary.state_text, stale ? OPERATOR_STATUS_NEUTRAL : health_status(summary.state));
+        } else {
+            card.edge = OPERATOR_TONE_NEUTRAL;
         }
-    }
-    lv_obj_t *subsystems = create_transparent_container(body);
-    if (subsystems == NULL) {
-        return false;
-    }
-    lv_obj_set_width(subsystems, lv_pct(100));
-    lv_obj_set_height(subsystems, 0);
-    lv_obj_set_flex_grow(subsystems, 1);
-    lv_obj_set_flex_flow(subsystems, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_flex_align(subsystems, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(subsystems, 4, LV_PART_MAIN);
-    for (uint8_t index = 0U; index < health->subsystem_count && index < FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS;
-         ++index) {
-        if (!health_add_subsystem(subsystems, &health->subsystems[index], stale)) {
+        if (create_card(explorer, grid, &card) == NULL) {
             return false;
         }
     }
@@ -13230,6 +13324,7 @@ static void apply_action(
             explorer->device_filter = OPERATOR_DEVICE_FILTER_ALL;
             explorer->device_page = 0U;
             explorer->device_component_selected = false;
+            explorer->health_section = 0U;
             ask_history_on_log(explorer);
             (void)rebuild_page(explorer);
         }
@@ -13273,7 +13368,19 @@ static void apply_action(
     case OPERATOR_ACTION_DEVICE_BACK:
         explorer->device_component_selected = false;
         explorer->device_page = 0U;
+        explorer->health_section = 0U;
         (void)rebuild_page(explorer);
+        break;
+    case OPERATOR_ACTION_HEALTH_SECTION:
+        if (value >= 0 && value < OPERATOR_HEALTH_SECTIONS) {
+            explorer->health_section = (uint8_t)(value + 1);
+            /* Storage and recording shows the recording settings: read them if not read yet. */
+            if (value == OPERATOR_HEALTH_STORAGE && !explorer->simulated_responses &&
+                (explorer->recording == NULL || !explorer->recording->valid)) {
+                explorer->recording_read_wanted = true;
+            }
+            (void)rebuild_page(explorer);
+        }
         break;
     case OPERATOR_ACTION_DEVICE_PART_INFO:
         (void)device_show_part_info(explorer, explorer->device_selected_component);
@@ -14918,6 +15025,24 @@ bool furnace_hmi_operator_screens_set_diagnostics(furnace_hmi_operator_screens_t
     return true;
 }
 
+bool furnace_hmi_operator_screens_set_conditions(furnace_hmi_operator_screens_t *explorer,
+                                                 const furnace_hmi_controller_conditions_t *conditions)
+{
+    if (explorer == NULL || explorer->root == NULL || conditions == NULL) {
+        return false;
+    }
+    explorer->conditions = conditions;
+    /* Health is drawn again only for a change: the link counters rarely change. */
+    if (memcmp(conditions, &explorer->conditions_shown, sizeof(*conditions)) == 0) {
+        return true;
+    }
+    explorer->conditions_shown = *conditions;
+    if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_DEVICE && explorer->device_tab == OPERATOR_DEVICE_TAB_HEALTH) {
+        return rebuild_page_keeping_modal(explorer);
+    }
+    return true;
+}
+
 /* Manual's values within the controller's limits (MAN-03). */
 static void manual_within_limits(furnace_hmi_operator_screens_t *explorer)
 {
@@ -15038,7 +15163,9 @@ bool furnace_hmi_operator_screens_set_recording(furnace_hmi_operator_screens_t *
         return false;
     }
     explorer->recording = recording;
-    if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_SETTINGS && explorer->settings_tab == OPERATOR_SETTINGS_TAB_RECORDING) {
+    if ((explorer->page == FURNACE_HMI_OPERATOR_PAGE_SETTINGS && explorer->settings_tab == OPERATOR_SETTINGS_TAB_RECORDING) ||
+        (explorer->page == FURNACE_HMI_OPERATOR_PAGE_DEVICE && explorer->device_tab == OPERATOR_DEVICE_TAB_HEALTH &&
+         explorer->health_section == OPERATOR_HEALTH_STORAGE + 1U)) {
         return rebuild_page_keeping_modal(explorer);
     }
     return true;

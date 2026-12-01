@@ -519,6 +519,15 @@ bool furnace_hmi_operator_screens_set_diagnostics(furnace_hmi_operator_screens_t
                                                   const furnace_hmi_controller_history_t *history);
 
 /**
+ * What the health dashboard shows beside HEALTH (WI-H13-c2): the controller's measurement and
+ * storage, and this display's link. The data stays the caller's and must outlive the screens;
+ * call again whenever it changes; Health is drawn again only when it differs from what is shown.
+ * Only from the GUI context; the labs simulate it and do not call it.
+ */
+bool furnace_hmi_operator_screens_set_conditions(furnace_hmi_operator_screens_t *explorer,
+                                                 const furnace_hmi_controller_conditions_t *conditions);
+
+/**
  * The controller's program limits and planning reference (M21-7d): the
  * editors, Manual, the estimates and Settings take them from now on. Call
  * whenever they change; only from the GUI context.
@@ -953,9 +962,17 @@ struct furnace_hmi_operator_screens {
     bool run_record_open_wanted;
     uint32_t run_record_open_sequence;
     bool run_record_stages_view;
+    /*
+     * WI-H13-c2: what the health dashboard shows beside HEALTH (set_conditions, or the labs'
+     * simulation), the copy last drawn, and the open section (0 the dashboard, else section + 1).
+     */
+    const furnace_hmi_controller_conditions_t *conditions;
+    furnace_hmi_controller_conditions_t conditions_shown;
+    uint8_t health_section;
     /* With simulated answers (the lab): the log above and a health report in the controller's form. */
     furnace_hmi_controller_health_t simulated_health;
     furnace_hmi_controller_history_t simulated_history;
+    furnace_hmi_controller_conditions_t simulated_conditions;
 };
 
 #ifdef __cplusplus
