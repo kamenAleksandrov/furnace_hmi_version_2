@@ -68,10 +68,14 @@ bool operator_history_same_event(const furnace_hmi_controller_history_entry_t *a
 void operator_history_event_text(const furnace_hmi_controller_history_entry_t *entry, char *buffer,
                                  size_t capacity);
 
-/* A fault entry (event 12): true and its decoded details, with whether it is a current fault in faults[]. */
-bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *entry, bool faults_known,
-                                 const furnace_hmi_fault_entry_t *faults, uint8_t fault_count, char *buffer,
-                                 size_t capacity);
+/*
+ * A fault entry (event 12): true and its decoded details, with whether it is a current fault in faults[].
+ * faults_usable: the list is current and up to date; complete: it holds every entry the controller lists.
+ * A fault not found in an unusable or partial list is "not known", never "not current" (review 1).
+ */
+bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *entry, bool faults_usable,
+                                 bool complete, const furnace_hmi_fault_entry_t *faults, uint8_t fault_count,
+                                 char *buffer, size_t capacity);
 
 /* A health subsystem's name, and the summary of its detail. */
 const char *operator_subsystem_name(uint8_t subsystem, char *buffer, size_t capacity);

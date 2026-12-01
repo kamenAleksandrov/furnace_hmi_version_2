@@ -923,6 +923,7 @@ struct furnace_hmi_operator_screens {
     bool log_summary;
     bool log_kind_set;
     furnace_hmi_controller_history_entry_t log_kind;
+    furnace_hmi_controller_history_entry_t log_kind_pending;
     uint8_t log_start_count;
     uint32_t log_starts[FURNACE_HMI_OPERATOR_LOG_CHOICES];
     uint8_t log_run_count;

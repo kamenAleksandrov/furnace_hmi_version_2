@@ -2643,6 +2643,29 @@ static int log_filter_checks(const char **failure)
         return failed(failure, "A fault entry's details do not give its class, consequence and current state.", 1419);
     }
     furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    /* Review 1: an outdated list, or one this HMI holds only in part, cannot say the fault is not current. */
+    state.faults_outdated = true;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {
+        return failed(failure, "The fault list could not be marked outdated.", 1422);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN))) {
+        return failed(failure, "An outdated fault list is used for a fault's current state.", 1423);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    state.faults_outdated = false;
+    state.faults[0].fault_id = 7U; /* the listed entry is another fault; the controller lists more */
+    state.fault_total = 20U;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {
+        return failed(failure, "The partial fault list could not be given.", 1424);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN))) {
+        return failed(failure, "A fault missing from a partial list is called not current.", 1425);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
     state.fault_count = 0U;
     state.fault_total = 0U;
     if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {

@@ -411,9 +411,9 @@ void operator_history_event_text(const furnace_hmi_controller_history_entry_t *e
                    colon != NULL ? colon + 2 : text);
 }
 
-bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e, bool faults_known,
-                                 const furnace_hmi_fault_entry_t *faults, uint8_t fault_count, char *buffer,
-                                 size_t capacity)
+bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e, bool faults_usable,
+                                 bool complete, const furnace_hmi_fault_entry_t *faults, uint8_t fault_count,
+                                 char *buffer, size_t capacity)
 {
     static const furnace_hmi_ui_string_id_t classes[FAULT_CLASSES] = {
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_0, FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_1,
@@ -448,9 +448,9 @@ bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e
     }
     /* Active versus historical: the controller's current entry of this fault and source, if any. */
     (void)snprintf(now, sizeof(now), "%s",
-                   text_of(faults_known ? FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_NONE
-                                        : FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN));
-    for (uint8_t i = 0U; faults_known && i < fault_count; ++i) {
+                   text_of(faults_usable && complete ? FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_NONE
+                                                     : FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN));
+    for (uint8_t i = 0U; faults_usable && i < fault_count; ++i) {
         const furnace_hmi_fault_entry_t *f = &faults[i];
 
         if (f->fault_id == param(e, 0U) && f->source == param(e, 1U)) {

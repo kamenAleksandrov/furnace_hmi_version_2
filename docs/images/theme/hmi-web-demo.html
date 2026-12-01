@@ -1359,8 +1359,9 @@ function openLogFilters(){
   button('CTRL_LOG_FILTER_APPLY',()=>{$('message').close();logFilters=logDraft;devicePage=0;render();},'primary'));
  $('message').classList.add('log-filters');if(!$('message').open)$('message').showModal();}
 $('message').addEventListener('close',()=>$('message').classList.remove('log-filters'));
-function faultDetail(x){const f=demoFaults.find(e=>e.id===x.fault&&e.source===x.source);
- const now=f?t(f.active?'CTRL_LOG_FAULT_NOW_ACTIVE_FORMAT':f.latched?'CTRL_LOG_FAULT_NOW_LATCHED_FORMAT':'CTRL_LOG_FAULT_NOW_LISTED_FORMAT',f.occurrences||0):t('CTRL_LOG_FAULT_NOW_NONE');
+// The list says a fault is not current only while it is current (LVGL review 1: outdated or stale is "not known").
+function faultDetail(x){const usable=fixture()==='current',f=usable?demoFaults.find(e=>e.id===x.fault&&e.source===x.source):null;
+ const now=!usable?t('CTRL_LOG_FAULT_NOW_UNKNOWN'):f?t(f.active?'CTRL_LOG_FAULT_NOW_ACTIVE_FORMAT':f.latched?'CTRL_LOG_FAULT_NOW_LATCHED_FORMAT':'CTRL_LOG_FAULT_NOW_LISTED_FORMAT',f.occurrences||0):t('CTRL_LOG_FAULT_NOW_NONE');
  return t('CTRL_LOG_FAULT_DETAIL_FORMAT',x.source,t('CTRL_FAULT_CLASS_'+x.cls),t('CTRL_FAULT_CONSEQUENCE_'+x.consequence),x.value,now);}
 function entryDetail(x){const d=t('CTRL_LOG_DETAIL_FORMAT',logWhen(x),t('CTRL_LOG_NAME_'+x.log),x.sequence,x.boot,sinceStart(x.mono),t('CTRL_SEVERITY_'+x.severity),x.event,x.params.map(p=>p[0]+':'+p[1]).join(', '));
  return x.event===12?faultDetail(x)+'\n\n'+d:d;}

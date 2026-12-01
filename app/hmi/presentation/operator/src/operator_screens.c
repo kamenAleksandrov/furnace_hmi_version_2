@@ -7507,7 +7507,13 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
     }
     char notes[320];
     controller_log_notes(explorer, notes, sizeof(notes));
-    if (log_undated_left_out(explorer)) {
+    if (explorer->log_filters.period != 0U && !explorer->clock_known) {
+        /* Review 5: the clock became unknown after the period was chosen: nothing can be judged. */
+        const size_t used = strlen(notes);
+        (void)snprintf(notes + used, sizeof(notes) - used, "%s%s", used > 0U ? " " : "",
+                       ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_NO_CLOCK));
+    }
+    else if (log_undated_left_out(explorer)) {
         const size_t used = strlen(notes);
         (void)snprintf(notes + used, sizeof(notes) - used, "%s%s", used > 0U ? " " : "",
                        ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_UNDATED));
@@ -7857,8 +7863,10 @@ static bool controller_log_show_entry(furnace_hmi_operator_screens_t *explorer, 
                    (unsigned int)entry->event_id, parameters);
     /* WI-H13-c: a fault entry's decoded details first, and whether it is a current fault now. */
     const furnace_hmi_dashboard_state_t *state = explorer->state;
-    if (operator_fault_entry_detail(entry, state != NULL && state->faults_known, state != NULL ? state->faults : NULL,
-                                    state != NULL ? state->fault_count : 0U, fault, sizeof(fault))) {
+    const bool usable = state != NULL && state_is_current(state) && state->faults_known && !state->faults_outdated;
+    if (operator_fault_entry_detail(entry, usable, usable && state->fault_total <= state->fault_count,
+                                    usable ? state->faults : NULL, usable ? state->fault_count : 0U, fault,
+                                    sizeof(fault))) {
         (void)snprintf(combined, sizeof(combined), "%s\n\n%s", fault, detail);
         return settings_show_message(explorer, text, combined);
     }
@@ -7872,14 +7880,14 @@ static bool log_show_kind(furnace_hmi_operator_screens_t *explorer, uint16_t ind
     if (history == NULL || index >= history->count || index >= FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY) {
         return false;
     }
-    explorer->log_kind = history->entries[index];
-    explorer->log_kind_set = false;
+    /* Kept apart until Show entries: Cancel leaves the event filter in use as it was (review 6). */
+    explorer->log_kind_pending = history->entries[index];
     uint16_t count = 0U;
     uint16_t oldest = index;
     uint8_t severity = 0U;
     for (uint16_t i = 0U; i < history->count && i < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++i) {
         if (controller_log_listed(explorer, &history->entries[i]) &&
-            operator_history_same_event(&history->entries[i], &explorer->log_kind)) {
+            operator_history_same_event(&history->entries[i], &explorer->log_kind_pending)) {
             ++count;
             oldest = i;
             severity = history->entries[i].severity > severity ? history->entries[i].severity : severity;
@@ -7890,7 +7898,7 @@ static bool log_show_kind(furnace_hmi_operator_screens_t *explorer, uint16_t ind
     char last[96];
     char severity_text[32];
     char detail[384];
-    operator_history_event_text(&explorer->log_kind, title, sizeof(title));
+    operator_history_event_text(&explorer->log_kind_pending, title, sizeof(title));
     controller_entry_full_when(explorer, &history->entries[oldest], first, sizeof(first));
     controller_entry_full_when(explorer, &history->entries[index], last, sizeof(last));
     (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_DETAIL_FORMAT),
@@ -10697,7 +10705,8 @@ static bool log_open_filters(furnace_hmi_operator_screens_t *explorer)
     uint32_t starts[FURNACE_HMI_OPERATOR_LOG_CHOICES];
     uint8_t start_count = 0U;
     const uint32_t this_start = log_this_start(explorer);
-    uint8_t chosen = 0U;
+    /* A start or run in use that is no longer offered selects no tile, never "All" (review 4). */
+    uint8_t chosen = draft->run_id == 0U && draft->boot_id == 0U ? 0U : UINT8_MAX;
     if (this_start != 0U) {
         starts[start_count++] = this_start;
     }
@@ -10716,7 +10725,7 @@ static bool log_open_filters(furnace_hmi_operator_screens_t *explorer)
                                    OPERATOR_LOG_ROW_START, texts, (uint8_t)(1U + start_count), chosen, true);
 
     texts[0] = ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_ALL);
-    chosen = 0U;
+    chosen = draft->run_id == 0U ? 0U : UINT8_MAX;
     for (uint8_t i = 0U; i < explorer->log_run_count; ++i) {
         const furnace_hmi_operator_log_run_t *run = &explorer->log_runs[i];
         (void)snprintf(names[i], sizeof(names[i]), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_FORMAT),
@@ -13357,6 +13366,7 @@ static void apply_action(
     case OPERATOR_ACTION_LOG_SUMMARY_SHOW:
         /* The event's entries in the List; only the screens judge it, so no read is asked. */
         clear_modal(explorer);
+        explorer->log_kind = explorer->log_kind_pending;
         explorer->log_kind_set = true;
         explorer->log_summary = false;
         explorer->device_page = 0U;
