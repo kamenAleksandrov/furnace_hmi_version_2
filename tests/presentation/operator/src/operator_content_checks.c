@@ -2417,6 +2417,22 @@ static bool says(const char *text)
     return furnace_hmi_probe_tree_contains(screens.root, text);
 }
 
+/* The first label whose text contains `text`. */
+static const lv_obj_t *label_containing(const lv_obj_t *object, const char *text)
+{
+    if (lv_obj_check_type(object, &lv_label_class) && strstr(lv_label_get_text(object), text) != NULL) {
+        return object;
+    }
+    for (uint32_t i = 0U; i < lv_obj_get_child_count(object); ++i) {
+        const lv_obj_t *found = label_containing(lv_obj_get_child(object, (int32_t)i), text);
+
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
 /* Opens a section from the dashboard by its name. */
 static bool open_section(furnace_hmi_ui_string_id_t section)
 {
@@ -2580,6 +2596,47 @@ static int health_checks(const char **failure)
         !page_says(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_INTERVAL_NOT_REPORTED)) {
         return failed(failure, "Maintenance does not show the starts or say the interval is not reported.", 1117);
     }
+    (void)section_back();
+
+    /* Review F1: a qualified measurement with the controller's warning still active is no OK. */
+    conditions_fixture.warning_active = true;
+    if (!give_health() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE) ||
+        furnace_hmi_probe_label_with_text(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_1)) != NULL) {
+        return failed(failure, "A qualified measurement under an active warning is shown as qualified.", 1127);
+    }
+    conditions_fixture.warning_active = false;
+
+    /* Review F2: Sensors follows the status, not only the next health report. */
+    if (!give_health() || !open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1)) {
+        return failed(failure, "Sensors does not open.", 1128);
+    }
+    state.current_temperature_c.value = 87;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_FORMAT, 87U))) {
+        return failed(failure, "Sensors keeps the temperature of the last health report.", 1129);
+    }
+    state.current_temperature_c.value = 25;
+    (void)furnace_hmi_operator_screens_update(&screens, &state);
+    (void)section_back();
+
+    /* Review F3: a FAULT-level storage flag is named before the warnings, so it is never cut off. */
+    health_fixture.subsystems[6].detail = 0x7FU;
+    if (!give_health() || !open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_4)) {
+        return failed(failure, "Storage and recording does not open.", 1130);
+    }
+    {
+        const lv_obj_t *label = label_containing(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_0));
+        const char *flags = label != NULL ? lv_label_get_text(label) : "";
+
+        const char *fault = strstr(flags, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4));
+        const char *warning = strstr(flags, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2));
+
+        /* The warnings may be cut off; the FAULT-level flags may not. */
+        if (fault == NULL || (warning != NULL && warning < fault)) {
+            return failed(failure, "A FAULT-level storage flag is not named before the warnings.", 1131);
+        }
+    }
+    health_fixture.subsystems[6].detail = 0x4U;
     (void)section_back();
 
     /* Sensors: the measurement state; per-sensor data not reported, never healthy. */

@@ -413,6 +413,7 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     s->controller.store_readiness = 1U;
     s->controller.storage = 3U;
     s->controller.log_persistent = true;
+    s->equipment.warning_active = true;
     s->lifecycle.execution_active = true;
     s->lifecycle.heating_authorized = true;
     s->equipment.measurement_state = 2U;
@@ -577,6 +578,7 @@ static void handshake_to_current(void)
                o->heating_authorized && o->door_state == 1U,
            "controller, lifecycle, equipment");
     EXPECT(o->storage == 3U && o->log_persistent, "storage and log persistence (WI-H13-c2)");
+    EXPECT(o->warning_active, "the measurement warning (WI-H13-c2 review)");
     EXPECT(o->faults_valid && o->fault_count == 1U && o->faults[0].fault_id == 1U &&
                o->faults[0].latched && o->faults[0].condition_active,
            "fault list");

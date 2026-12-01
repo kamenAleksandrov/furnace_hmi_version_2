@@ -1366,6 +1366,7 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
     o->fan_feedback = s->equipment.fan_feedback;
     o->door_state = s->equipment.door_state;
     o->emergency_active = s->equipment.emergency_active;
+    o->warning_active = s->equipment.warning_active;
     o->library_revision = s->library_revision;
     o->start_transaction_id = s->start.transaction_id;
     o->start_proposal_revision = s->start.proposal_revision;

@@ -563,6 +563,7 @@ static void health_conditions(void)
     o.storage = 3U;
     o.log_persistent = true;
     o.store_readiness = 4U;
+    o.warning_active = true;
     o.controller_version_known = true;
     o.controller_proto_major = 0U;
     o.controller_proto_minor = 17U;
@@ -573,7 +574,7 @@ static void health_conditions(void)
     o.write_shortfalls = 6U;
     furnace_hmi_controller_conditions(&o, &c);
     EXPECT(c.status_known && c.measurement_state == 4U && c.storage == 3U && c.log_persistent &&
-               c.store_readiness == 4U,
+               c.store_readiness == 4U && c.warning_active,
            "the controller's measurement and storage as received");
     EXPECT(c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT && c.protocol_known && c.protocol_major == 0U &&
                c.protocol_minor == 17U,
@@ -590,7 +591,7 @@ static void health_conditions(void)
     o.controller_version_known = false;
     furnace_hmi_controller_conditions(&o, &c);
     EXPECT(!c.status_known && c.measurement_state == 0U && c.storage == 0U && !c.log_persistent &&
-               c.store_readiness == 0U && !c.protocol_known,
+               c.store_readiness == 0U && !c.warning_active && !c.protocol_known,
            "no status: nothing of the controller's, never an assumed state");
     EXPECT(c.frames_dropped == 2U, "the display's own counters stay");
 }

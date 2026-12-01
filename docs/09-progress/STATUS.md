@@ -10,7 +10,8 @@
   - Communication shows the controller's view of the link apart from this display's own connection, protocol and link errors (not merged, ADR-0020).
   - Storage & recording shows the fault record store and the recording streams; opening it reads the recording settings if they were not read.
   - Stale health keeps its words without colours; in a section "Last reported, not current." ends the toolbar's row, so Runtime's eight rows still fit 800 x 480.
-- **Client:** STATUS's `storage` and `log_persistent` reach the observation; `furnace_hmi_controller_conditions` gives the dashboard the measurement, storage and store readiness (only from a STATUS of this session), this display's link and the controller's protocol version.
+- **Review (AI, read-only), fixed test-first:** the controller's `warning_active` was not read, so Sensors could show a qualified measurement as OK while the controller's measurement warning stayed active (it outlasts qualification until recovery, also after a restart). Sensors now shows "Warning active" and is never OK under it. Also: Sensors is redrawn on each status that changes the temperature or the fault list, not only per health report; FAULT-level storage flags are named first and the flag texts are shorter, so they fit 800 px; the web demo now matches the C code for the link counters and an unknown store code.
+- **Client:** STATUS's `storage`, `log_persistent` and `warning_active` reach the observation; `furnace_hmi_controller_conditions` gives the dashboard the measurement, storage and store readiness (only from a STATUS of this session), this display's link and the controller's protocol version.
 - **Also fixed:**
   - A tap on a card's label row now reaches the card: LVGL makes a plain container clickable, so the row took the tap.
   - The Device toolbar's Back is 95 px, as Run history's, so its arrow and label are not clipped.
@@ -18,7 +19,7 @@
 - **Labs and web demo:** simulated thread and configuration details as the controller gives them, a qualified measurement (invalid after a sensor fault), storage OK, protocol 0.17.
 - **Checks:**
   - The client scenarios "handshake to current" (storage, logs) and "health conditions".
-  - `furnace_hmi_operator_health_check` (1100-1126) on the desktop and in Zephyr.
+  - `furnace_hmi_operator_health_check` (1100-1131) on the desktop and in Zephyr.
   - Web smoke dashboard and section assertions.
   - UI lab captures `device-health`, `device-health-<section>` and `device-health-runtime-stale` at three sizes.
   - Client workflow `test_e_device_log_and_health` checks the conditions against firmware `link_pty`.

@@ -273,6 +273,8 @@ typedef struct {
     uint8_t fan_feedback;
     uint8_t door_state;
     bool emergency_active;
+    /** The controller's measurement warning; it stays until operator recovery, also after a restart (SENS-08). */
+    bool warning_active;
     /** The library's revision in the newest STATUS or SNAPSHOT_END (the mirror follows it). */
     uint32_t library_revision;
 

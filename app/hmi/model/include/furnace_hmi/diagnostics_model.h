@@ -320,7 +320,7 @@ typedef struct {
  * apart from the controller's health, never merged into it (ADR-0020). Codes as received.
  */
 typedef struct {
-    /** A STATUS of the current controller session was received; otherwise the next four are 0. */
+    /** A STATUS of the current controller session was received; otherwise the next five are 0. */
     bool status_known;
     /** SENS-08: QUALIFIED 1, UNQUALIFIED 2, STALE 3, INVALID 4, STARTUP_PENDING 5, QUALIFICATION_FAILED 6. */
     uint8_t measurement_state;
@@ -329,6 +329,8 @@ typedef struct {
     bool log_persistent;
     /** FAULT-12: NOT_REQUESTED 1, PREPARING 2, READY 3, FAILED 4. */
     uint8_t store_readiness;
+    /** The controller's measurement warning (SENS-08): it outlasts a qualified measurement until recovery. */
+    bool warning_active;
     /** This display's link: its availability of the controller's state (furnace_hmi_state_availability_t). */
     uint8_t link;
     /** The controller's protocol version, from its HELLO_ACK. */

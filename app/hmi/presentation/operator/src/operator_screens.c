@@ -14697,6 +14697,14 @@ static bool update_observation(furnace_hmi_operator_screens_t *explorer, const f
         state->mode != explorer->observation.mode || state->run_state != explorer->observation.run_state ||
         state->stage_index != explorer->observation.stage_index || new_run ||
         state->fault_total != explorer->observation.fault_total || state->faults_known != explorer->observation.faults_known;
+    /* WI-H13-c2 review F2: Health's Sensors follows the status, not only each health report. */
+    const bool health_inputs_changed = explorer->page == FURNACE_HMI_OPERATOR_PAGE_DEVICE &&
+        explorer->device_tab == OPERATOR_DEVICE_TAB_HEALTH &&
+        (state->current_temperature_c.value != explorer->observation.current_temperature_c.value ||
+         state->current_temperature_c.validity != explorer->observation.current_temperature_c.validity ||
+         state->faults_outdated != explorer->observation.faults_outdated ||
+         state->fault_count != explorer->observation.fault_count ||
+         memcmp(state->faults, explorer->observation.faults, sizeof(state->faults)) != 0);
     /* A cooling Manual session counts its cooling time on each observation (one per second). */
     if (explorer->manual_cooling) {
         ++explorer->manual_cooling_seconds;
@@ -14728,6 +14736,8 @@ static bool update_observation(furnace_hmi_operator_screens_t *explorer, const f
         }
         /* Modal lifetime is independent of telemetry/page subtree refreshes. */
         if (!rebuild_page_keeping_modal(explorer)) { return false; }
+    } else if (health_inputs_changed && !rebuild_page_keeping_modal(explorer)) {
+        return false;
     }
     if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
         int64_t window_end = 0;

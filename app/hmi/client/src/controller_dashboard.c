@@ -437,6 +437,7 @@ void furnace_hmi_controller_conditions(const furnace_hmi_controller_observation_
         c->storage = o->storage;
         c->log_persistent = o->log_persistent;
         c->store_readiness = o->store_readiness;
+        c->warning_active = o->warning_active;
     }
     c->protocol_known = o->controller_version_known;
     if (c->protocol_known) {

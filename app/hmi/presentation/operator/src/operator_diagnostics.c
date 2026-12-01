@@ -610,10 +610,16 @@ static void storage_detail(uint32_t flags, char *buffer, size_t capacity)
         FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4, FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_5,
         FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_6,
     };
+    /* FAULT-level conditions first (bits 0, 1, 3, 4), so a cut text never hides them (review F3). */
+    static const uint8_t order[32] = { 0U,  1U,  3U,  4U,  2U,  5U,  6U,  7U,  8U,  9U,  10U,
+                                       11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U, 20U, 21U,
+                                       22U, 23U, 24U, 25U, 26U, 27U, 28U, 29U, 30U, 31U };
     size_t used = 0U;
 
     buffer[0] = '\0';
-    for (uint8_t bit = 0U; bit < 32U; ++bit) {
+    for (uint8_t index = 0U; index < 32U; ++index) {
+        const uint8_t bit = order[index];
+
         if ((flags & (1UL << bit)) == 0U) {
             continue;
         }
@@ -728,7 +734,23 @@ static uint8_t measurement_code(const operator_health_inputs_t *in)
                : 0U;
 }
 
+static uint8_t measurement_state_health(const operator_health_inputs_t *in);
+
+static bool warning_active(const operator_health_inputs_t *in)
+{
+    return status_known(in) && in->conditions->warning_active;
+}
+
+/* The controller's warning outlasts a qualified measurement until recovery: never OK under it (review F1). */
 static uint8_t measurement_health(const operator_health_inputs_t *in)
+{
+    if (warning_active(in) && health_rank(measurement_state_health(in)) < health_rank(FURNACE_HMI_HEALTH_WARNING)) {
+        return FURNACE_HMI_HEALTH_WARNING;
+    }
+    return measurement_state_health(in);
+}
+
+static uint8_t measurement_state_health(const operator_health_inputs_t *in)
 {
     switch (measurement_code(in)) {
     case 1U:
@@ -887,6 +909,15 @@ uint8_t operator_health_rows(operator_health_section_t section, const operator_h
         if (row != NULL) {
             (void)snprintf(row->detail, sizeof(row->detail), "%s", measurement_text(in));
         }
+        row = add_row(rows, &count, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_WARNING),
+                      !status_known(in) ? FURNACE_HMI_HEALTH_UNKNOWN
+                      : warning_active(in) ? FURNACE_HMI_HEALTH_WARNING : FURNACE_HMI_HEALTH_OK);
+        if (row != NULL) {
+            (void)snprintf(row->detail, sizeof(row->detail), "%s",
+                           text_of(!status_known(in) ? FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN
+                                   : warning_active(in) ? FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE
+                                                        : FURNACE_HMI_UI_STRING_HEALTH_WARNING_OFF));
+        }
         temperature_text(in, value, sizeof(value));
         add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, value);
         measurement_faults_text(in, value, sizeof(value));
@@ -1005,7 +1036,8 @@ void operator_health_summary(operator_health_section_t section, const operator_h
     switch (section) {
     case OPERATOR_HEALTH_SENSORS:
         summary->state = measurement_health(in);
-        (void)snprintf(summary->state_text, sizeof(summary->state_text), "%s", measurement_text(in));
+        (void)snprintf(summary->state_text, sizeof(summary->state_text), "%s",
+                       warning_active(in) ? text_of(FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE) : measurement_text(in));
         fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, summary->line, sizeof(summary->line));
         fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS, summary->caption, sizeof(summary->caption));
         break;

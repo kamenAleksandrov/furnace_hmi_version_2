@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1321 of 1321 strings; missing entries are NULL and fall back to English. */
+/* en: 1324 of 1324 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -945,6 +945,9 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_4] = "Invalid",
     [FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_5] = "Startup qualification",
     [FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_6] = "Qualification failed",
+    [FURNACE_HMI_UI_STRING_HEALTH_WARNING] = "Measurement warning",
+    [FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE] = "Warning active",
+    [FURNACE_HMI_UI_STRING_HEALTH_WARNING_OFF] = "Not active",
     [FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE] = "Measured temperature",
     [FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_FORMAT] = "%d \xC2\xB0" "C",
     [FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_NONE] = "No valid reading",
@@ -985,13 +988,13 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_ERRORS_FORMAT] = "%u dropped, %u ignored, %u events missed, %u snapshots incomplete",
     [FURNACE_HMI_UI_STRING_HEALTH_REPEATED] = "Health reads asked again",
     [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_NO_PROBLEM] = "No problem reported",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_0] = "no store, nothing persists",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_1] = "damaged at the start",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2] = "a write failed",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_3] = "an operation overdue now",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4] = "fault record held or failing",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_5] = "an operation was overdue",
-    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_6] = "a history read failed",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_0] = "no store",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_1] = "damaged at start",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2] = "write failed",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_3] = "overdue now",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4] = "fault record not written",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_5] = "was overdue",
+    [FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_6] = "history read failed",
     [FURNACE_HMI_UI_STRING_HEALTH_EVENT_LOG_LOST_FORMAT] = "%u records lost to the logs",
     [FURNACE_HMI_UI_STRING_HEALTH_STORE] = "Fault record store",
     [FURNACE_HMI_UI_STRING_HEALTH_STORE_1] = "Not yet proven",
