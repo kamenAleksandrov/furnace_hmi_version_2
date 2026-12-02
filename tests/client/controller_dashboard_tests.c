@@ -549,6 +549,53 @@ static void fault_kinds(void)
     EXPECT(s.fault_kind == FURNACE_HMI_FAULT_KIND_NONE && s.fault_id == 0U, "no kind while running");
 }
 
+/*
+ * WI-H13-c2: what the health dashboard shows beside HEALTH. The controller's measurement and
+ * storage only from a STATUS of this session; this display's link and its counters as the client
+ * has them, never merged with the controller's health.
+ */
+static void health_conditions(void)
+{
+    furnace_hmi_controller_conditions_t c;
+
+    current("health conditions");
+    o.measurement_state = 4U;
+    o.storage = 3U;
+    o.log_persistent = true;
+    o.store_readiness = 4U;
+    o.warning_active = true;
+    o.controller_version_known = true;
+    o.controller_proto_major = 0U;
+    o.controller_proto_minor = 17U;
+    o.frames_dropped = 2U;
+    o.frames_ignored = 3U;
+    o.event_gaps = 4U;
+    o.snapshots_incomplete = 5U;
+    o.write_shortfalls = 6U;
+    furnace_hmi_controller_conditions(&o, &c);
+    EXPECT(c.status_known && c.measurement_state == 4U && c.storage == 3U && c.log_persistent &&
+               c.store_readiness == 4U && c.warning_active,
+           "the controller's measurement and storage as received");
+    EXPECT(c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT && c.protocol_known && c.protocol_major == 0U &&
+               c.protocol_minor == 17U,
+           "this display's link and the controller's protocol");
+    EXPECT(c.frames_dropped == 2U && c.frames_ignored == 3U && c.event_gaps == 4U &&
+               c.snapshots_incomplete == 5U && c.write_shortfalls == 6U,
+           "this display's link counters");
+
+    o.availability = FURNACE_HMI_STATE_AVAILABILITY_STALE;
+    furnace_hmi_controller_conditions(&o, &c);
+    EXPECT(c.status_known && c.link == FURNACE_HMI_STATE_AVAILABILITY_STALE, "a stale link keeps the last status");
+
+    o.status_valid = false;
+    o.controller_version_known = false;
+    furnace_hmi_controller_conditions(&o, &c);
+    EXPECT(!c.status_known && c.measurement_state == 0U && c.storage == 0U && !c.log_persistent &&
+               c.store_readiness == 0U && !c.warning_active && !c.protocol_known,
+           "no status: nothing of the controller's, never an assumed state");
+    EXPECT(c.frames_dropped == 2U, "the display's own counters stay");
+}
+
 /* M21-7b: a save's refusal, a program Start's proposal and STATUS's open transaction. */
 static void library_and_start(void)
 {
@@ -646,5 +693,6 @@ int controller_dashboard_tests_run(void)
     assistance_and_cover();
     fault_kinds();
     library_and_start();
+    health_conditions();
     return failures;
 }

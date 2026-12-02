@@ -2358,51 +2358,7 @@ static int diagnostics_checks(const char **failure)
         return failed(failure, "Refresh does not ask for the history.", 915);
     }
 
-    /* Health. */
-    health_fixture.valid = true;
-    health_fixture.current = true;
-    health_fixture.overall = FURNACE_HMI_HEALTH_WARNING;
-    health_fixture.uptime_ms = 3723000U;
-    health_fixture.boot_count = 7U;
-    health_fixture.reset_cause_known = true;
-    health_fixture.reset_cause = 0x2U;
-    health_fixture.subsystem_count = 3U;
-    health_fixture.subsystems[0] = (furnace_hmi_controller_subsystem_t){1U, FURNACE_HMI_HEALTH_WARNING, 3U};
-    health_fixture.subsystems[1] = (furnace_hmi_controller_subsystem_t){3U, FURNACE_HMI_HEALTH_UNKNOWN, 0U};
-    health_fixture.subsystems[2] = (furnace_hmi_controller_subsystem_t){10U, FURNACE_HMI_HEALTH_OK, 0U};
-    health_fixture.faults_active = 1U;
-    health_fixture.faults_latched = 2U;
-    health_fixture.faults_unacknowledged = 3U;
-    health_fixture.service_valid = true;
-    health_fixture.service_s = 7200U;
-    if (!give_diagnostics() || !open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_HEALTH) ||
-        !page_says(FURNACE_HMI_UI_STRING_HEALTH_TITLE)) {
-        return failed(failure, "Reported health is not shown.", 916);
-    }
-    if (!page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_1) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_3) ||
-        !page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_10) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_STATE_0) ||
-        !page_says(FURNACE_HMI_UI_STRING_HEALTH_STATE_2) ||
-        !furnace_hmi_probe_tree_contains(screens.root, formatted(FURNACE_HMI_UI_STRING_HEALTH_DETAIL_SKIPPED_FORMAT, 3U))) {
-        return failed(failure, "The subsystems are not shown with their states, unknown as unknown.", 917);
-    }
-    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_DETAIL_FORMAT), 2U, 3U);
-    if (!furnace_hmi_probe_tree_contains(screens.root, formatted(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_FORMAT, 1U)) ||
-        !furnace_hmi_probe_tree_contains(screens.root, text) || !furnace_hmi_probe_tree_contains(screens.root, "0x2") ||
-        !furnace_hmi_probe_tree_contains(screens.root, formatted(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT, 2U))) {
-        return failed(failure, "The fault counts, starts or service hours are not shown.", 918);
-    }
-    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_UPTIME_FORMAT), 1U, 2U);
-    if (!furnace_hmi_probe_tree_contains(screens.root, text) || page_says(FURNACE_HMI_UI_STRING_HEALTH_STALE)) {
-        return failed(failure, "The uptime is not shown, or current health is called stale.", 919);
-    }
-    health_fixture.current = false;
-    if (!give_diagnostics() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_STALE)) {
-        return failed(failure, "Health that is not current is not said to be.", 920);
-    }
-    health_fixture.service_valid = false;
-    if (!give_diagnostics() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_UNKNOWN)) {
-        return failed(failure, "Unknown service hours are shown as a number.", 921);
-    }
+    /* The health dashboard has its own check (furnace_hmi_operator_health_check, WI-H13-c2). */
 
     /* M21-7e: the controller's audit of a clock setting and of a refusal, by name. */
     history_fixture.count = 2U;
@@ -2428,6 +2384,336 @@ int furnace_hmi_operator_diagnostics_check(lv_display_t *display, const char **f
     }
     furnace_hmi_probe_settle();
     const int result = diagnostics_checks(failure);
+
+    furnace_hmi_operator_screens_destroy(&screens);
+    return result;
+}
+
+/* ---- WI-H13-c2: the health dashboard -------------------------------------------------------- */
+
+static furnace_hmi_controller_conditions_t conditions_fixture;
+
+static bool give_health(void)
+{
+    if (!furnace_hmi_operator_screens_set_conditions(&screens, &conditions_fixture)) {
+        return false;
+    }
+    return give_diagnostics();
+}
+
+/* "<part>: <state>", as a section names its worst part. */
+static const char *part_state(furnace_hmi_ui_string_id_t part, furnace_hmi_ui_string_id_t health_state)
+{
+    static char text[96];
+
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_PART_FORMAT),
+                   furnace_hmi_ui_string(part), furnace_hmi_ui_string(health_state));
+    return text;
+}
+
+static bool says(const char *text)
+{
+    lv_refr_now(NULL);
+    return furnace_hmi_probe_tree_contains(screens.root, text);
+}
+
+/* The first label whose text contains `text`. */
+static const lv_obj_t *label_containing(const lv_obj_t *object, const char *text)
+{
+    if (lv_obj_check_type(object, &lv_label_class) && strstr(lv_label_get_text(object), text) != NULL) {
+        return object;
+    }
+    for (uint32_t i = 0U; i < lv_obj_get_child_count(object); ++i) {
+        const lv_obj_t *found = label_containing(lv_obj_get_child(object, (int32_t)i), text);
+
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+/* Opens a section from the dashboard by its name. */
+static bool open_section(furnace_hmi_ui_string_id_t section)
+{
+    /* In the body: "Maintenance" also names a Device category. */
+    lv_obj_t *card = furnace_hmi_probe_card_with_text(device_body(), furnace_hmi_ui_string(section));
+
+    if (card == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(card);
+    lv_refr_now(NULL);
+    return true;
+}
+
+static bool section_back(void)
+{
+    lv_obj_t *back = furnace_hmi_probe_button_with_text(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK));
+
+    if (back == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(back);
+    lv_refr_now(NULL);
+    return true;
+}
+
+/* Every subsystem the controller reports, with a FAULT in Runtime and WARNINGs elsewhere. */
+static void health_dashboard_fixture(void)
+{
+    (void)memset(&health_fixture, 0, sizeof(health_fixture));
+    health_fixture.valid = true;
+    health_fixture.current = true;
+    health_fixture.overall = FURNACE_HMI_HEALTH_FAULT;
+    health_fixture.uptime_ms = 3723000U;
+    health_fixture.boot_count = 7U;
+    health_fixture.reset_cause_known = true;
+    health_fixture.reset_cause = 0x2U;
+    health_fixture.subsystem_count = 10U;
+    health_fixture.subsystems[0] = (furnace_hmi_controller_subsystem_t){1U, FURNACE_HMI_HEALTH_WARNING, 3U};
+    health_fixture.subsystems[1] = (furnace_hmi_controller_subsystem_t){2U, FURNACE_HMI_HEALTH_OK, 0x5U};
+    health_fixture.subsystems[2] = (furnace_hmi_controller_subsystem_t){3U, FURNACE_HMI_HEALTH_UNKNOWN, 0U};
+    health_fixture.subsystems[3] = (furnace_hmi_controller_subsystem_t){4U, FURNACE_HMI_HEALTH_WARNING, 0xDU};
+    health_fixture.subsystems[4] = (furnace_hmi_controller_subsystem_t){5U, FURNACE_HMI_HEALTH_FAULT, 0x3U};
+    health_fixture.subsystems[5] = (furnace_hmi_controller_subsystem_t){6U, FURNACE_HMI_HEALTH_OK, 0U};
+    health_fixture.subsystems[6] = (furnace_hmi_controller_subsystem_t){7U, FURNACE_HMI_HEALTH_WARNING, 0x4U};
+    health_fixture.subsystems[7] = (furnace_hmi_controller_subsystem_t){8U, FURNACE_HMI_HEALTH_OK, 0x201U};
+    health_fixture.subsystems[8] = (furnace_hmi_controller_subsystem_t){9U, FURNACE_HMI_HEALTH_OK, 0U};
+    health_fixture.subsystems[9] = (furnace_hmi_controller_subsystem_t){10U, FURNACE_HMI_HEALTH_WARNING, 0x01000002U};
+    health_fixture.faults_active = 1U;
+    health_fixture.faults_latched = 2U;
+    health_fixture.faults_unacknowledged = 3U;
+    health_fixture.service_valid = true;
+    health_fixture.service_s = 7200U;
+    health_fixture.retries = 4U;
+
+    (void)memset(&conditions_fixture, 0, sizeof(conditions_fixture));
+    conditions_fixture.status_known = true;
+    conditions_fixture.measurement_state = 1U; /* QUALIFIED */
+    conditions_fixture.storage = 1U;
+    conditions_fixture.log_persistent = true;
+    conditions_fixture.store_readiness = 3U; /* READY */
+    conditions_fixture.link = FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
+    conditions_fixture.protocol_known = true;
+    conditions_fixture.protocol_minor = 17U;
+    conditions_fixture.frames_dropped = 2U;
+    conditions_fixture.frames_ignored = 1U;
+}
+
+static int health_checks(const char **failure)
+{
+    char text[160];
+
+    health_dashboard_fixture();
+    if (!give_health() || !open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_HEALTH)) {
+        return failed(failure, "The Device page has no Health category.", 1100);
+    }
+    (void)snprintf(text, sizeof(text), "%s: %s", furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_TITLE),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STATE_3));
+    if (!says(text) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_FORMAT, 1U))) {
+        return failed(failure, "The overall state or the fault counts are not shown.", 1101);
+    }
+    for (furnace_hmi_ui_string_id_t s = FURNACE_HMI_UI_STRING_HEALTH_SECTION_1; s <= FURNACE_HMI_UI_STRING_HEALTH_SECTION_5;
+         s++) {
+        if (furnace_hmi_probe_card_with_text(device_body(), furnace_hmi_ui_string(s)) == NULL) {
+            return failed(failure, "A section of the dashboard is missing.", 1102);
+        }
+    }
+    if (page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_8)) {
+        return failed(failure, "The dashboard lists every subsystem instead of its sections.", 1103);
+    }
+    /* A section is its worst part, ranked FAULT, WARNING, UNKNOWN, OK, and names it. */
+    if (!says(part_state(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_5, FURNACE_HMI_UI_STRING_HEALTH_STATE_3)) ||
+        !says(part_state(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_7, FURNACE_HMI_UI_STRING_HEALTH_STATE_2))) {
+        return failed(failure, "A section does not name its worst part.", 1104);
+    }
+    if (!page_says(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_1) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT, 2U))) {
+        return failed(failure, "Sensors or Maintenance do not show the measurement or the service hours.", 1105);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT), 0U, 17U);
+    if (!says(text)) {
+        return failed(failure, "Communication does not show this display's connection.", 1106);
+    }
+
+    /* Runtime: every part with its decoded detail, the uptime and the reset cause. */
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_2)) {
+        return failed(failure, "Runtime is not a card on the dashboard.", 1124);
+    }
+    if (furnace_hmi_probe_button_with_text(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK)) == NULL) {
+        return failed(failure, "Runtime does not open its details with Back.", 1107);
+    }
+    if (!page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_1) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_8) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_DETAIL_SKIPPED_FORMAT, 3U)) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_THREAD_STALLED) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_THREAD_NOT_JUDGED)) {
+        return failed(failure, "Runtime does not list its parts with their details.", 1108);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STACK_LOW_FORMAT),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_THREAD_RUNNING));
+    if (!says(text)) {
+        return failed(failure, "A low stack margin is not said.", 1109);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_LIST_FORMAT),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_CONFIG_1),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SETTINGS_2));
+    if (!says(text)) {
+        return failed(failure, "The configuration detail is not decoded.", 1110);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_UPTIME_FORMAT), 1U, 2U);
+    if (!says(text) || !says("0x2")) {
+        return failed(failure, "Runtime does not show the uptime or the reset cause.", 1111);
+    }
+    if (!section_back() || furnace_hmi_probe_card_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1)) == NULL) {
+        return failed(failure, "Back does not return to the dashboard.", 1112);
+    }
+
+    /* Communication: the controller's view of the link apart from this display's. */
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_LINK_DETAIL_FORMAT), 2U, 0U, 0U, 1U);
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_3) || !says(text) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTION)) {
+        return failed(failure, "Communication does not decode the controller's link counts or show this display.", 1113);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_ERRORS_FORMAT), 2U, 1U, 0U, 0U);
+    if (!says(text) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_COUNT_FORMAT, 4U))) {
+        return failed(failure, "This display's link errors or repeated reads are not shown.", 1114);
+    }
+    (void)section_back();
+
+    /* Storage and recording: decoded flags, the fault record store, recording not yet read. */
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_4) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_DETAIL_LOST_FORMAT, 0U)) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_STORE_3) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_RECORDING_NOT_READ)) {
+        return failed(failure, "Storage and recording does not show its parts, the store or the recording.", 1115);
+    }
+    if (!furnace_hmi_operator_screens_take_recording_read(&screens)) {
+        return failed(failure, "Storage and recording does not ask for recording settings not read.", 1116);
+    }
+    (void)section_back();
+
+    /* Maintenance: facts only, the service interval said not reported. */
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_5) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_COUNT_FORMAT, 7U)) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_INTERVAL_NOT_REPORTED)) {
+        return failed(failure, "Maintenance does not show the starts or say the interval is not reported.", 1117);
+    }
+    (void)section_back();
+
+    /* Review F1: a qualified measurement with the controller's warning still active is no OK. */
+    conditions_fixture.warning_active = true;
+    if (!give_health() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE) ||
+        furnace_hmi_probe_label_with_text(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_1)) != NULL) {
+        return failed(failure, "A qualified measurement under an active warning is shown as qualified.", 1127);
+    }
+    conditions_fixture.warning_active = false;
+
+    /* Review F2: Sensors follows the status, not only the next health report. */
+    if (!give_health() || !open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1)) {
+        return failed(failure, "Sensors does not open.", 1128);
+    }
+    state.current_temperature_c.value = 87;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_FORMAT, 87U))) {
+        return failed(failure, "Sensors keeps the temperature of the last health report.", 1129);
+    }
+    state.current_temperature_c.value = 25;
+    (void)furnace_hmi_operator_screens_update(&screens, &state);
+    (void)section_back();
+
+    /* Review F3: a FAULT-level storage flag is named before the warnings, so it is never cut off. */
+    health_fixture.subsystems[6].detail = 0x7FU;
+    if (!give_health() || !open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_4)) {
+        return failed(failure, "Storage and recording does not open.", 1130);
+    }
+    {
+        const lv_obj_t *label = label_containing(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_0));
+        const char *flags = label != NULL ? lv_label_get_text(label) : "";
+
+        const char *fault = strstr(flags, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4));
+        const char *warning = strstr(flags, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2));
+
+        /* The warnings may be cut off; the FAULT-level flags may not. */
+        if (fault == NULL || (warning != NULL && warning < fault)) {
+            return failed(failure, "A FAULT-level storage flag is not named before the warnings.", 1131);
+        }
+    }
+    health_fixture.subsystems[6].detail = 0x4U;
+    (void)section_back();
+
+    /* Sensors: the measurement state; per-sensor data not reported, never healthy. */
+    conditions_fixture.measurement_state = 4U; /* INVALID */
+    if (!give_health() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_4) ||
+        !open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_EACH_SENSOR_NOT_REPORTED)) {
+        return failed(failure, "Sensors do not show an invalid measurement, or call per-sensor data known.", 1118);
+    }
+    /* A sensor-channel fault is a current measurement fault (fault 3, the client's sensor kind). */
+    state.faults_known = true;
+    state.fault_count = 1U;
+    state.fault_total = 1U;
+    state.faults[0].fault_id = 3U;
+    state.faults[0].active = true;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_health() ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS_FORMAT, 1U))) {
+        return failed(failure, "A current sensor fault is not counted.", 1125);
+    }
+    state.fault_total = 3U;
+    state.faults[0].fault_id = 16U;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_health() ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN)) {
+        return failed(failure, "Measurement faults are called none from part of the fault list.", 1126);
+    }
+    state.faults_known = false;
+    state.fault_count = 0U;
+    state.fault_total = 0U;
+    (void)furnace_hmi_operator_screens_update(&screens, &state);
+    (void)section_back();
+    conditions_fixture.status_known = false;
+    if (!give_health() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_0)) {
+        return failed(failure, "A measurement without a status is not shown as not known.", 1119);
+    }
+
+    /* A part the controller did not report is unknown, never healthy. */
+    health_fixture.subsystem_count = 3U;
+    health_fixture.subsystems[2] = (furnace_hmi_controller_subsystem_t){9U, FURNACE_HMI_HEALTH_OK, 0U};
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_PART_MORE_FORMAT),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_7),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_STATE_0), 1U);
+    if (!give_health() || !says(text)) { /* Storage and Recorder not reported, the event log OK */
+        return failed(failure, "A part not reported is not shown as unknown.", 1120);
+    }
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_4) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_PART_NOT_REPORTED)) {
+        return failed(failure, "A part not reported is not said to be in its section.", 1121);
+    }
+    (void)section_back();
+
+    /* Stale and unknown service hours. */
+    health_fixture.current = false;
+    health_fixture.service_valid = false;
+    if (!give_health() || !page_says(FURNACE_HMI_UI_STRING_HEALTH_STALE) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_UNKNOWN)) {
+        return failed(failure, "Stale health, or unknown service hours, are not said.", 1122);
+    }
+    /* Leaving the tab closes a section. */
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_2) || !open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_LOG) ||
+        !open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_HEALTH) ||
+        furnace_hmi_probe_card_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1)) == NULL) {
+        return failed(failure, "A section stays open after leaving Health.", 1123);
+    }
+    return 0;
+}
+
+int furnace_hmi_operator_health_check(lv_display_t *display, const char **failure)
+{
+    lv_display_set_resolution(display, 800, 480);
+    (void)memset(&content, 0, sizeof(content));
+    reported_limits();
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The operator screens could not be created.", 1099);
+    }
+    furnace_hmi_probe_settle();
+    const int result = health_checks(failure);
 
     furnace_hmi_operator_screens_destroy(&screens);
     return result;
@@ -3526,7 +3812,7 @@ static void run_records_fixture(void)
     a->sequence = 7U;
     a->state = FURNACE_HMI_RUN_RECORD_CLOSED;
     a->session_kind = 1U;
-    (void)strcpy(a->program_name, "Cure A");
+    (void)snprintf(a->program_name, sizeof(a->program_name), "%s", "Cure A");
     a->stage_count = 2U;
     a->start_wall_known = true;
     a->start_wall_ms = 1764417600000LL; /* 2025-11-29T12:00:00Z */

@@ -299,6 +299,9 @@ int main(int argc, char **argv)
         if (result == 0) {
             result = furnace_hmi_operator_log_filters_check(display, &failure);
         }
+        if (result == 0) {
+            result = furnace_hmi_operator_health_check(display, &failure);
+        }
 
         if (result != 0) {
             (void)fprintf(stderr, "%s\n", failure);

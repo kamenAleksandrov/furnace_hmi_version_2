@@ -250,6 +250,9 @@ typedef struct {
     uint8_t unacknowledged_faults;
     bool session_fresh;
     uint8_t store_readiness;
+    /** What the start found in storage (NONE 0, OK 1, DAMAGED 2, WRITE_FAILED 3) and whether the logs persist (WI-H13-c2). */
+    uint8_t storage;
+    bool log_persistent;
     bool execution_active;
     bool heating_authorized;
     /** The controller's lifecycle decides navigation, never a local flag (interface: Lifecycle). */
@@ -270,6 +273,8 @@ typedef struct {
     uint8_t fan_feedback;
     uint8_t door_state;
     bool emergency_active;
+    /** The controller's measurement warning; it stays until operator recovery, also after a restart (SENS-08). */
+    bool warning_active;
     /** The library's revision in the newest STATUS or SNAPSHOT_END (the mirror follows it). */
     uint32_t library_revision;
 

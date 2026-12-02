@@ -5,6 +5,7 @@
 
 #include <furnace_hmi/controller_observation.h>
 #include <furnace_hmi/dashboard_model.h>
+#include <furnace_hmi/diagnostics_model.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -35,6 +36,15 @@ void furnace_hmi_controller_dashboard_state(
     const furnace_hmi_controller_observation_t *observation,
     furnace_hmi_dashboard_state_t *state
 );
+
+/**
+ * What the health dashboard shows beside HEALTH (WI-H13-c2): the controller's measurement state,
+ * storage, log persistence and store readiness only from a STATUS of this session (all 0
+ * without one, never an assumed state); this display's link availability, the controller's
+ * protocol version and the client's link counters as the client has them.
+ */
+void furnace_hmi_controller_conditions(const furnace_hmi_controller_observation_t *observation,
+                                       furnace_hmi_controller_conditions_t *conditions);
 
 #ifdef __cplusplus
 }

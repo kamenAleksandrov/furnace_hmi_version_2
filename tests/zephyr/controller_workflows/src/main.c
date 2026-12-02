@@ -20,6 +20,7 @@
 #include <nsi_host_trampolines.h>
 
 #include <furnace_hmi/controller_command.h>
+#include <furnace_hmi/controller_dashboard.h>
 #include <furnace_hmi/controller_observation.h>
 
 #include "cmdline.h"
@@ -713,6 +714,25 @@ ZTEST(controller_workflows, test_e_device_log_and_health)
            health.overall, health.subsystem_count, health.boot_count,
            (unsigned int)(health.uptime_ms / 1000U), health.faults_active, health.faults_latched,
            health.faults_unacknowledged);
+    {
+        /* WI-H13-c2: the dashboard's measurement, storage and link from the controller's STATUS. */
+        furnace_hmi_controller_conditions_t c;
+
+        refresh();
+        furnace_hmi_controller_conditions(&obs, &c);
+        printk("workflow: conditions measurement %u, storage %u, logs %u, store %u, protocol %u.%u, "
+               "dropped %u, ignored %u, gaps %u\n",
+               c.measurement_state, c.storage, c.log_persistent ? 1U : 0U, c.store_readiness, c.protocol_major,
+               c.protocol_minor, (unsigned int)c.frames_dropped, (unsigned int)c.frames_ignored,
+               (unsigned int)c.event_gaps);
+        zassert_true(c.status_known && c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT, "no current status");
+        zassert_true(c.measurement_state >= 1U && c.measurement_state <= 6U, "measurement %u is not a SENS-08 state",
+                     c.measurement_state);
+        zassert_true(c.protocol_known && c.protocol_major == 0U && c.protocol_minor == 17U, "protocol %u.%u",
+                     c.protocol_major, c.protocol_minor);
+        zassert_true(c.storage == 1U && c.log_persistent, "the simulated store: storage %u, logs %u", c.storage,
+                     c.log_persistent ? 1U : 0U);
+    }
     do {
         furnace_hmi_controller_link_read_history(NULL);
         k_msleep(500);

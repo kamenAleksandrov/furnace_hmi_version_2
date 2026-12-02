@@ -92,6 +92,14 @@ There are no accounts or authorization tiers.
   - Summary groups the listed entries by event and subject. Its counts are of the entries read, never of the whole log; the dialog says so.
   - A fault entry's details show the controller's fault list state for that fault and source: active, latched, still listed, or not a current fault.
   - A filtered read searches the newest 480 entries of each log; this is a provisional HMI value until the log capacities are known (furnace SD-22, PCB-25).
+- **Health dashboard as built (WI-H13-c2):**
+  - Device > Health shows the overall state, the fault counts and five section cards: Sensors, Runtime, Communication, Storage & recording, Maintenance. A tap opens a section's parts; Back returns.
+  - Runtime (control loop, the four threads, configuration, uptime, reset cause), Communication (the controller's link) and Storage & recording (storage, recorder, event log) take their worst part, ranked as the controller ranks its overall state (FAULT, WARNING, UNKNOWN, OK), and name it. A subsystem not reported is UNKNOWN, never OK.
+  - Each detail is decoded as the controller interface defines it (furnace interface, Diagnostics); a code this HMI does not know is shown as a number.
+  - Sensors: HEALTH has no sensor subsystem, so the section shows the controller's `measurement_state` from STATUS, with an HMI colour mapping (QUALIFIED OK; UNQUALIFIED, STALE warning; INVALID, QUALIFICATION_FAILED fault; startup qualification unknown). The controller's `warning_active` keeps the section at WARNING ("Warning active") even when the measurement is qualified, until the controller clears it. The temperature is shown only when qualified. Per-sensor diagnostics are said not to be reported.
+  - Communication shows this display's connection, protocol and link errors apart from the controller's link subsystem; they are never merged.
+  - Storage & recording adds the fault record store (`store_readiness`) and the recording streams.
+  - Maintenance shows service hours and controller starts; the service interval is said not to be reported.
 - **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences

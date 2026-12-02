@@ -1,5 +1,30 @@
 # Project status
 
+**Fact (2026-12-01, furnace WI-H13-c2 health dashboard, draft):** Device > Health is now the dashboard the owner chose on 2026-12-01 (ADR-0020): sections for sensors, runtime, communication, storage and recording, and maintenance, each opening its details. Stacked on WI-H13-c1 (#35).
+- **Dashboard:** the overall state and the fault counts, then one card per section.
+  - Runtime, Communication and Storage & recording each show their worst part, ranked FAULT, WARNING, UNKNOWN, OK as the controller ranks its overall state, and name it ("+n more" when others share it).
+  - Sensors shows the controller's `measurement_state` (QUALIFIED OK; UNQUALIFIED and STALE warning; INVALID and QUALIFICATION_FAILED fault; startup qualification and not known unknown), the measured temperature only when qualified, and the current measurement faults (1, 2 and 3), "not known" from a partial or outdated fault list.
+  - Maintenance shows the service hours and the controller starts. No state: the controller reports no service interval yet.
+- **Sections:** a tap opens a section's parts with their details, decoded as the controller interface defines them: skipped periods, thread liveness and stack margin, the configuration, settings and installation states, the storage flags, records lost, the link's four error counts. Back returns.
+  - A subsystem the controller did not report is "Not reported" and UNKNOWN, never OK.
+  - Communication shows the controller's view of the link apart from this display's own connection, protocol and link errors (not merged, ADR-0020).
+  - Storage & recording shows the fault record store and the recording streams; opening it reads the recording settings if they were not read.
+  - Stale health keeps its words without colours; in a section "Last reported, not current." ends the toolbar's row, so Runtime's eight rows still fit 800 x 480.
+- **Review (AI, read-only), fixed test-first:** the controller's `warning_active` was not read, so Sensors could show a qualified measurement as OK while the controller's measurement warning stayed active (it outlasts qualification until recovery, also after a restart). Sensors now shows "Warning active" and is never OK under it. Also: Sensors is redrawn on each status that changes the temperature or the fault list, not only per health report; FAULT-level storage flags are named first and the flag texts are shorter, so they fit 800 px; the web demo now matches the C code for the link counters and an unknown store code.
+- **Client:** STATUS's `storage`, `log_persistent` and `warning_active` reach the observation; `furnace_hmi_controller_conditions` gives the dashboard the measurement, storage and store readiness (only from a STATUS of this session), this display's link and the controller's protocol version.
+- **Also fixed:**
+  - A tap on a card's label row now reaches the card: LVGL makes a plain container clickable, so the row took the tap.
+  - The Device toolbar's Back is 95 px, as Run history's, so its arrow and label are not clipped.
+  - A `strcpy` in the WI-H13-b2 checks broke the MSVC desktop build (warnings are errors); it is `snprintf`.
+- **Labs and web demo:** simulated thread and configuration details as the controller gives them, a qualified measurement (invalid after a sensor fault), storage OK, protocol 0.17.
+- **Checks:**
+  - The client scenarios "handshake to current" (storage, logs) and "health conditions".
+  - `furnace_hmi_operator_health_check` (1100-1131) on the desktop and in Zephyr.
+  - Web smoke dashboard and section assertions.
+  - UI lab captures `device-health`, `device-health-<section>` and `device-health-runtime-stale` at three sizes.
+  - Client workflow `test_e_device_log_and_health` checks the conditions against firmware `link_pty`.
+- **Open:** per-sensor diagnostics and a service interval are not on the wire; health thresholds and the meaning of an unknown subsystem stay the controller's (DIAG-09); export (SD-25).
+
 **Fact (2026-12-01, furnace WI-H13-c1 Device log filters, Summary and fault details, draft):** the owner chose on 2026-12-01 (ADR-0020): a Filters dialog beside the group tabs, a List/Summary toggle, and fault details that say whether the fault is current. Stacked on WI-H13-b2 (#34).
 - **Client:** `furnace_hmi_controller_client_read_history_filtered` asks the controller with severity, controller start and a monotonic range (`EVENT_HISTORY_REQUEST` fields since 0.15.0). A filtered read searches the newest 480 entries of each log (provisional) and keeps the newest matches. A different filter asked during a read is read after it. A range without a start is not asked. The fault list now carries each entry's `occurrences`.
 - **Screens:**

@@ -146,6 +146,13 @@ int furnace_hmi_operator_run_history_check(lv_display_t *display, const char **f
  * furnace_hmi_operator_content_check.
  */
 int furnace_hmi_operator_log_filters_check(lv_display_t *display, const char **failure);
+/*
+ * WI-H13-c2: Device > Health as a dashboard of five sections (sensors, runtime, communication,
+ * storage and recording, maintenance), each its worst part, a tap opening its parts with their
+ * decoded details; a part not reported is unknown, this display's link is shown apart from the
+ * controller's health. Same contract as furnace_hmi_operator_content_check.
+ */
+int furnace_hmi_operator_health_check(lv_display_t *display, const char **failure);
 
 #ifdef __cplusplus
 }

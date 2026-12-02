@@ -466,3 +466,603 @@ bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e
                    (unsigned int)param(e, 1U), class_text, consequence_text, (int)(int32_t)param(e, 6U), now);
     return true;
 }
+
+/* ---- WI-H13-c2: the health dashboard ------------------------------------------------------- */
+
+/* Health subsystems (controller interface, Diagnostics) and their sections. */
+#define SUBSYSTEM_THREAD_CONTROL 2U
+#define SUBSYSTEM_THREAD_PERSISTENCE 5U
+#define SUBSYSTEM_STORAGE 7U
+#define SUBSYSTEM_CONFIGURATION 8U
+#define SUBSYSTEM_LINK 10U
+
+/* Thread flags: liveness judged, stalled, stack measured, stack margin low. */
+#define THREAD_JUDGED 0x1U
+#define THREAD_STALLED 0x2U
+#define THREAD_STACK_MEASURED 0x4U
+#define THREAD_STACK_LOW 0x8U
+#define STORAGE_FLAGS 7U
+#define CONFIG_STATES 8U
+#define SETTINGS_STATES 4U
+#define INSTALL_STATES 3U
+
+/* measurement_state (SENS-08) and store_readiness (FAULT-12) as the controller sends them. */
+#define MEASUREMENT_STATES_KNOWN 7U
+#define STORE_STATES 4U
+/* Faults of the measurement (furnace core/fault): MEASUREMENT_INVALID 1, MEASUREMENT_STALE 2,
+ * SENSOR_CHANNEL 3 (the client's sensor fault kind). */
+#define FAULT_MEASUREMENT_INVALID 1U
+#define FAULT_MEASUREMENT_STALE 2U
+#define FAULT_SENSOR_CHANNEL 3U
+
+static const uint8_t runtime_parts[] = {
+    SUBSYSTEM_CONTROL_LOOP, SUBSYSTEM_THREAD_CONTROL, 3U, 4U, SUBSYSTEM_THREAD_PERSISTENCE,
+    SUBSYSTEM_CONFIGURATION,
+};
+static const uint8_t communication_parts[] = { SUBSYSTEM_LINK };
+static const uint8_t storage_parts[] = { SUBSYSTEM_STORAGE, SUBSYSTEM_RECORDER, SUBSYSTEM_EVENT_LOG };
+
+const char *operator_health_state_text(uint8_t state)
+{
+    static const furnace_hmi_ui_string_id_t states[] = {
+        FURNACE_HMI_UI_STRING_HEALTH_STATE_0, FURNACE_HMI_UI_STRING_HEALTH_STATE_1,
+        FURNACE_HMI_UI_STRING_HEALTH_STATE_2, FURNACE_HMI_UI_STRING_HEALTH_STATE_3,
+    };
+    return text_of(states[state < sizeof(states) / sizeof(states[0]) ? state : 0U]);
+}
+
+/* The controller's ranking of its overall state: FAULT, WARNING, UNKNOWN, OK. */
+static uint8_t health_rank(uint8_t state)
+{
+    return state == FURNACE_HMI_HEALTH_FAULT ? 3U
+         : state == FURNACE_HMI_HEALTH_WARNING ? 2U
+         : state == FURNACE_HMI_HEALTH_OK ? 0U : 1U;
+}
+
+/* An unknown code is UNKNOWN. */
+static uint8_t health_known(uint8_t state)
+{
+    return state <= FURNACE_HMI_HEALTH_FAULT ? state : FURNACE_HMI_HEALTH_UNKNOWN;
+}
+
+static const furnace_hmi_controller_subsystem_t *reported(const furnace_hmi_controller_health_t *health,
+                                                          uint8_t subsystem)
+{
+    for (uint8_t i = 0U; i < health->subsystem_count && i < FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS; ++i) {
+        if (health->subsystems[i].subsystem == subsystem) {
+            return &health->subsystems[i];
+        }
+    }
+    return NULL;
+}
+
+/* "<format>" of a code's table text, or "code n" for one this HMI does not know. */
+static const char *table_text(const furnace_hmi_ui_string_id_t *table, uint32_t count, uint32_t code,
+                              char *buffer, size_t capacity)
+{
+    if (code < count) {
+        return text_of(table[code]);
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT), (unsigned int)code);
+    return buffer;
+}
+
+static void thread_detail(uint32_t flags, char *buffer, size_t capacity)
+{
+    const char *liveness = text_of((flags & THREAD_STALLED) != 0U    ? FURNACE_HMI_UI_STRING_HEALTH_THREAD_STALLED
+                                   : (flags & THREAD_JUDGED) == 0U ? FURNACE_HMI_UI_STRING_HEALTH_THREAD_NOT_JUDGED
+                                                                   : FURNACE_HMI_UI_STRING_HEALTH_THREAD_RUNNING);
+
+    (void)snprintf(buffer, capacity,
+                   text_of((flags & THREAD_STACK_LOW) != 0U        ? FURNACE_HMI_UI_STRING_HEALTH_STACK_LOW_FORMAT
+                           : (flags & THREAD_STACK_MEASURED) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_STACK_OK_FORMAT
+                                                                   : FURNACE_HMI_UI_STRING_HEALTH_STACK_UNMEASURED_FORMAT),
+                   liveness);
+}
+
+/* The configuration in bits 0-7, the settings in 8-15, an installation in 16-23 (0 none). */
+static void configuration_detail(uint32_t detail, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t configs[CONFIG_STATES] = {
+        FURNACE_HMI_UI_STRING_HEALTH_CONFIG_0, FURNACE_HMI_UI_STRING_HEALTH_CONFIG_1,
+        FURNACE_HMI_UI_STRING_HEALTH_CONFIG_2, FURNACE_HMI_UI_STRING_HEALTH_CONFIG_3,
+        FURNACE_HMI_UI_STRING_HEALTH_CONFIG_4, FURNACE_HMI_UI_STRING_HEALTH_CONFIG_5,
+        FURNACE_HMI_UI_STRING_HEALTH_CONFIG_6, FURNACE_HMI_UI_STRING_HEALTH_CONFIG_7,
+    };
+    static const furnace_hmi_ui_string_id_t settings[SETTINGS_STATES] = {
+        FURNACE_HMI_UI_STRING_HEALTH_SETTINGS_0, FURNACE_HMI_UI_STRING_HEALTH_SETTINGS_1,
+        FURNACE_HMI_UI_STRING_HEALTH_SETTINGS_2, FURNACE_HMI_UI_STRING_HEALTH_SETTINGS_3,
+    };
+    static const furnace_hmi_ui_string_id_t installs[INSTALL_STATES] = {
+        FURNACE_HMI_UI_STRING_HEALTH_INSTALL_1, FURNACE_HMI_UI_STRING_HEALTH_INSTALL_2,
+        FURNACE_HMI_UI_STRING_HEALTH_INSTALL_3,
+    };
+    char config_code[24];
+    char settings_code[24];
+    char both[96];
+    const uint32_t install = (detail >> 16) & 0xFFU;
+
+    (void)snprintf(both, sizeof(both), text_of(FURNACE_HMI_UI_STRING_HEALTH_LIST_FORMAT),
+                   table_text(configs, CONFIG_STATES, detail & 0xFFU, config_code, sizeof(config_code)),
+                   table_text(settings, SETTINGS_STATES, (detail >> 8) & 0xFFU, settings_code, sizeof(settings_code)));
+    if (install == 0U) {
+        (void)snprintf(buffer, capacity, "%s", both);
+        return;
+    }
+    char install_code[24];
+    const char *install_text = install_code;
+
+    if (install <= INSTALL_STATES) {
+        install_text = text_of(installs[install - 1U]);
+    } else {
+        (void)snprintf(install_code, sizeof(install_code), text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT),
+                       (unsigned int)install);
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_LIST_FORMAT), both, install_text);
+}
+
+/* Every storage flag set, in the controller's bit order; none: no problem reported. */
+static void storage_detail(uint32_t flags, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t texts[STORAGE_FLAGS] = {
+        FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_0, FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_1,
+        FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_2, FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_3,
+        FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_4, FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_5,
+        FURNACE_HMI_UI_STRING_HEALTH_STORAGE_FLAG_6,
+    };
+    /* FAULT-level conditions first (bits 0, 1, 3, 4), so a cut text never hides them (review F3). */
+    static const uint8_t order[32] = { 0U,  1U,  3U,  4U,  2U,  5U,  6U,  7U,  8U,  9U,  10U,
+                                       11U, 12U, 13U, 14U, 15U, 16U, 17U, 18U, 19U, 20U, 21U,
+                                       22U, 23U, 24U, 25U, 26U, 27U, 28U, 29U, 30U, 31U };
+    size_t used = 0U;
+
+    buffer[0] = '\0';
+    for (uint8_t index = 0U; index < 32U; ++index) {
+        const uint8_t bit = order[index];
+
+        if ((flags & (1UL << bit)) == 0U) {
+            continue;
+        }
+        char unknown[24];
+        const char *text = unknown;
+
+        if (bit < STORAGE_FLAGS) {
+            text = text_of(texts[bit]);
+        } else {
+            (void)snprintf(unknown, sizeof(unknown), text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT),
+                           (unsigned int)(1UL << bit));
+        }
+        const int n = snprintf(buffer + used, capacity - used, "%s%s", used == 0U ? "" : ", ", text);
+
+        if (n < 0 || (size_t)n >= capacity - used) {
+            return; /* truncated; the label ends it with dots */
+        }
+        used += (size_t)n;
+    }
+    if (used == 0U) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_STORAGE_NO_PROBLEM));
+    }
+}
+
+/* A subsystem's detail as the controller's rules define it (interface, Diagnostics). */
+static void part_detail(const furnace_hmi_controller_subsystem_t *s, char *buffer, size_t capacity)
+{
+    switch (s->subsystem) {
+    case SUBSYSTEM_THREAD_CONTROL:
+    case 3U:
+    case 4U:
+    case SUBSYSTEM_THREAD_PERSISTENCE:
+        thread_detail(s->detail, buffer, capacity);
+        return;
+    case SUBSYSTEM_STORAGE:
+        storage_detail(s->detail, buffer, capacity);
+        return;
+    case SUBSYSTEM_CONFIGURATION:
+        configuration_detail(s->detail, buffer, capacity);
+        return;
+    case SUBSYSTEM_EVENT_LOG:
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_EVENT_LOG_LOST_FORMAT),
+                       (unsigned int)s->detail);
+        return;
+    case SUBSYSTEM_LINK:
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_LINK_DETAIL_FORMAT),
+                       (unsigned int)(s->detail & 0xFFU), (unsigned int)((s->detail >> 8) & 0xFFU),
+                       (unsigned int)((s->detail >> 16) & 0xFFU), (unsigned int)((s->detail >> 24) & 0xFFU));
+        return;
+    default:
+        operator_subsystem_detail(s, buffer, capacity);
+        return;
+    }
+}
+
+/* Appends a row; false when full. */
+static operator_health_row_t *add_row(operator_health_row_t *rows, uint8_t *count, uint8_t capacity,
+                                      const char *name, uint8_t state)
+{
+    if (*count >= capacity) {
+        return NULL;
+    }
+    operator_health_row_t *row = &rows[(*count)++];
+
+    (void)snprintf(row->name, sizeof(row->name), "%s", name);
+    row->detail[0] = '\0';
+    row->state = state;
+    return row;
+}
+
+static void add_parts(const furnace_hmi_controller_health_t *health, const uint8_t *parts, size_t part_count,
+                      operator_health_row_t *rows, uint8_t *count, uint8_t capacity)
+{
+    for (size_t i = 0U; i < part_count; ++i) {
+        const furnace_hmi_controller_subsystem_t *s = reported(health, parts[i]);
+        char name[48];
+        operator_health_row_t *row =
+            add_row(rows, count, capacity, operator_subsystem_name(parts[i], name, sizeof(name)),
+                    s != NULL ? health_known(s->state) : FURNACE_HMI_HEALTH_UNKNOWN);
+
+        if (row == NULL) {
+            return;
+        }
+        if (s != NULL) {
+            part_detail(s, row->detail, sizeof(row->detail));
+        } else {
+            (void)snprintf(row->detail, sizeof(row->detail), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_NOT_REPORTED));
+        }
+    }
+}
+
+/* The fact row: name and its value. */
+static void add_fact(operator_health_row_t *rows, uint8_t *count, uint8_t capacity, furnace_hmi_ui_string_id_t name,
+                     const char *value)
+{
+    operator_health_row_t *row = add_row(rows, count, capacity, text_of(name), OPERATOR_HEALTH_FACT);
+
+    if (row != NULL) {
+        (void)snprintf(row->detail, sizeof(row->detail), "%s", value);
+    }
+}
+
+static bool status_known(const operator_health_inputs_t *in)
+{
+    return in->conditions != NULL && in->conditions->status_known;
+}
+
+static uint8_t measurement_code(const operator_health_inputs_t *in)
+{
+    return status_known(in) && in->conditions->measurement_state < MEASUREMENT_STATES_KNOWN
+               ? in->conditions->measurement_state
+               : 0U;
+}
+
+static uint8_t measurement_state_health(const operator_health_inputs_t *in);
+
+static bool warning_active(const operator_health_inputs_t *in)
+{
+    return status_known(in) && in->conditions->warning_active;
+}
+
+/* The controller's warning outlasts a qualified measurement until recovery: never OK under it (review F1). */
+static uint8_t measurement_health(const operator_health_inputs_t *in)
+{
+    if (warning_active(in) && health_rank(measurement_state_health(in)) < health_rank(FURNACE_HMI_HEALTH_WARNING)) {
+        return FURNACE_HMI_HEALTH_WARNING;
+    }
+    return measurement_state_health(in);
+}
+
+static uint8_t measurement_state_health(const operator_health_inputs_t *in)
+{
+    switch (measurement_code(in)) {
+    case 1U:
+        return FURNACE_HMI_HEALTH_OK;
+    case 2U:
+    case 3U:
+        return FURNACE_HMI_HEALTH_WARNING;
+    case 4U:
+    case 6U:
+        return FURNACE_HMI_HEALTH_FAULT;
+    default:
+        return FURNACE_HMI_HEALTH_UNKNOWN; /* not known, or the startup qualification */
+    }
+}
+
+static const char *measurement_text(const operator_health_inputs_t *in)
+{
+    static const furnace_hmi_ui_string_id_t names[MEASUREMENT_STATES_KNOWN] = {
+        FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_0, FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_1,
+        FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_2, FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_3,
+        FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_4, FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_5,
+        FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT_6,
+    };
+    return text_of(names[measurement_code(in)]);
+}
+
+static void temperature_text(const operator_health_inputs_t *in, char *buffer, size_t capacity)
+{
+    const furnace_hmi_dashboard_state_t *state = in->state;
+
+    if (state != NULL && state->current_temperature_c.validity != FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE &&
+        measurement_code(in) == 1U) {
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_FORMAT),
+                       (int)state->current_temperature_c.value);
+    } else {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE_NONE));
+    }
+}
+
+/* The controller's current measurement faults, from its fault list; not known without it. */
+static void measurement_faults_text(const operator_health_inputs_t *in, char *buffer, size_t capacity)
+{
+    const furnace_hmi_dashboard_state_t *state = in->state;
+    unsigned int count = 0U;
+
+    if (state == NULL || !state->faults_known || state->faults_outdated ||
+        state->availability != FURNACE_HMI_STATE_AVAILABILITY_CURRENT) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN));
+        return;
+    }
+    for (uint8_t i = 0U; i < state->fault_count && i < FURNACE_HMI_DASHBOARD_MAX_FAULTS; ++i) {
+        if (state->faults[i].fault_id == FAULT_MEASUREMENT_INVALID ||
+            state->faults[i].fault_id == FAULT_MEASUREMENT_STALE || state->faults[i].fault_id == FAULT_SENSOR_CHANNEL) {
+            ++count;
+        }
+    }
+    if (count == 0U && state->fault_total > state->fault_count) {
+        /* Part of the list only: a measurement fault may be among the rest. */
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN));
+    } else if (count == 0U) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS_NONE));
+    } else {
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS_FORMAT), count);
+    }
+}
+
+static void connection_text(const operator_health_inputs_t *in, char *buffer, size_t capacity)
+{
+    const furnace_hmi_controller_conditions_t *c = in->conditions;
+
+    if (c == NULL || c->link == FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_NONE));
+    } else if (c->link != FURNACE_HMI_STATE_AVAILABILITY_CURRENT) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_STALE));
+    } else if (c->protocol_known) {
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT),
+                       (unsigned int)c->protocol_major, (unsigned int)c->protocol_minor);
+    } else {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED));
+    }
+}
+
+/* A recording stream as the controller's DIAG_CONFIG gives it, or why it is not shown. */
+static void recording_text(const operator_health_inputs_t *in, uint8_t stream, char *buffer, size_t capacity)
+{
+    const furnace_hmi_controller_recording_t *r = in->recording;
+
+    if (r == NULL || !r->valid) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_RECORDING_NOT_READ));
+        return;
+    }
+    for (uint8_t i = 0U; i < r->count && i < FURNACE_HMI_CONTROLLER_RECORDING_STREAMS; ++i) {
+        if (r->streams[i].stream != stream) {
+            continue;
+        }
+        if (!r->streams[i].enabled) {
+            (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OFF));
+        } else {
+            (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_RECORDING_EVERY_FORMAT),
+                           (unsigned int)(r->streams[i].interval_ms / 1000U));
+        }
+        return;
+    }
+    (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_RECORDING_NOT_OFFERED));
+}
+
+static void store_text(const operator_health_inputs_t *in, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t names[STORE_STATES] = {
+        FURNACE_HMI_UI_STRING_HEALTH_STORE_1, FURNACE_HMI_UI_STRING_HEALTH_STORE_2,
+        FURNACE_HMI_UI_STRING_HEALTH_STORE_3, FURNACE_HMI_UI_STRING_HEALTH_STORE_4,
+    };
+    const uint8_t code = status_known(in) ? in->conditions->store_readiness : 0U;
+
+    if (code >= 1U && code <= STORE_STATES) {
+        (void)snprintf(buffer, capacity, "%s", text_of(names[code - 1U]));
+    } else if (code == 0U) {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN));
+    } else {
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT), (unsigned int)code);
+    }
+}
+
+static void uptime_text(const furnace_hmi_controller_health_t *health, char *buffer, size_t capacity)
+{
+    const uint64_t minutes = health->uptime_ms / 60000U;
+
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_UPTIME_FORMAT),
+                   (unsigned int)(minutes / 60U > UINT32_MAX ? UINT32_MAX : minutes / 60U),
+                   (unsigned int)(minutes % 60U));
+}
+
+static void service_text(const furnace_hmi_controller_health_t *health, char *buffer, size_t capacity)
+{
+    if (health->service_valid) {
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT),
+                       (unsigned int)(health->service_s / 3600U));
+    } else {
+        (void)snprintf(buffer, capacity, "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_UNKNOWN));
+    }
+}
+
+uint8_t operator_health_rows(operator_health_section_t section, const operator_health_inputs_t *in,
+                             operator_health_row_t *rows, uint8_t capacity)
+{
+    const furnace_hmi_controller_health_t *health = in->health;
+    const furnace_hmi_controller_conditions_t *c = in->conditions;
+    char value[112];
+    uint8_t count = 0U;
+
+    switch (section) {
+    case OPERATOR_HEALTH_SENSORS: {
+        operator_health_row_t *row = add_row(rows, &count, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_MEASUREMENT),
+                                             measurement_health(in));
+
+        if (row != NULL) {
+            (void)snprintf(row->detail, sizeof(row->detail), "%s", measurement_text(in));
+        }
+        row = add_row(rows, &count, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_WARNING),
+                      !status_known(in) ? FURNACE_HMI_HEALTH_UNKNOWN
+                      : warning_active(in) ? FURNACE_HMI_HEALTH_WARNING : FURNACE_HMI_HEALTH_OK);
+        if (row != NULL) {
+            (void)snprintf(row->detail, sizeof(row->detail), "%s",
+                           text_of(!status_known(in) ? FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN
+                                   : warning_active(in) ? FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE
+                                                        : FURNACE_HMI_UI_STRING_HEALTH_WARNING_OFF));
+        }
+        temperature_text(in, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, value);
+        measurement_faults_text(in, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS, value);
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_EACH_SENSOR,
+                 text_of(FURNACE_HMI_UI_STRING_HEALTH_EACH_SENSOR_NOT_REPORTED));
+        break;
+    }
+    case OPERATOR_HEALTH_RUNTIME:
+        add_parts(health, runtime_parts, sizeof(runtime_parts), rows, &count, capacity);
+        uptime_text(health, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_UPTIME, value);
+        if (health->reset_cause_known) {
+            (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_RESET_FORMAT),
+                           (unsigned int)health->reset_cause);
+        } else {
+            (void)snprintf(value, sizeof(value), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_RESET_UNKNOWN));
+        }
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_RESET, value);
+        break;
+    case OPERATOR_HEALTH_COMMUNICATION:
+        add_parts(health, communication_parts, sizeof(communication_parts), rows, &count, capacity);
+        connection_text(in, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTION, value);
+        if (c != NULL) {
+            (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_ERRORS_FORMAT),
+                           (unsigned int)c->frames_dropped, (unsigned int)c->frames_ignored,
+                           (unsigned int)c->event_gaps, (unsigned int)c->snapshots_incomplete);
+        } else {
+            (void)snprintf(value, sizeof(value), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_NOT_KNOWN));
+        }
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_ERRORS, value);
+        (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_COUNT_FORMAT),
+                       (unsigned int)health->retries);
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_REPEATED, value);
+        break;
+    case OPERATOR_HEALTH_STORAGE:
+        add_parts(health, storage_parts, sizeof(storage_parts), rows, &count, capacity);
+        store_text(in, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_STORE, value);
+        recording_text(in, FURNACE_HMI_RECORDING_STREAM_TRACE, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE, value);
+        recording_text(in, FURNACE_HMI_RECORDING_STREAM_HEALTH, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH, value);
+        break;
+    case OPERATOR_HEALTH_MAINTENANCE:
+        service_text(health, value, sizeof(value));
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_SERVICE, value);
+        (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_COUNT_FORMAT),
+                       (unsigned int)health->boot_count);
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_STARTS, value);
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_SERVICE_INTERVAL,
+                 text_of(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_INTERVAL_NOT_REPORTED));
+        break;
+    default:
+        break;
+    }
+    return count;
+}
+
+/* The worst part of a section, named; "+n more" when others share its state. */
+static void worst_part(const operator_health_row_t *rows, uint8_t count, operator_health_summary_t *summary)
+{
+    uint8_t worst = FURNACE_HMI_HEALTH_OK;
+    uint8_t first = 0U;
+    unsigned int same = 0U;
+    bool any = false;
+
+    for (uint8_t i = 0U; i < count; ++i) {
+        if (rows[i].state == OPERATOR_HEALTH_FACT) {
+            continue;
+        }
+        if (!any || health_rank(rows[i].state) > health_rank(worst)) {
+            worst = rows[i].state;
+            first = i;
+            same = 1U;
+        } else if (health_rank(rows[i].state) == health_rank(worst)) {
+            ++same;
+        }
+        any = true;
+    }
+    summary->state = any ? worst : FURNACE_HMI_HEALTH_UNKNOWN;
+    (void)snprintf(summary->state_text, sizeof(summary->state_text), "%s", operator_health_state_text(summary->state));
+    if (any && worst == FURNACE_HMI_HEALTH_OK && same > 1U) {
+        (void)snprintf(summary->line, sizeof(summary->line), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_ALL_OK));
+    } else if (any && same > 1U) {
+        (void)snprintf(summary->line, sizeof(summary->line), text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_MORE_FORMAT),
+                       rows[first].name, operator_health_state_text(worst), same - 1U);
+    } else if (any) {
+        (void)snprintf(summary->line, sizeof(summary->line), text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_FORMAT),
+                       rows[first].name, operator_health_state_text(worst));
+    }
+}
+
+/* The fact row named `name`'s value, "name: value". */
+static void fact_line(const operator_health_row_t *rows, uint8_t count, furnace_hmi_ui_string_id_t name,
+                      char *buffer, size_t capacity)
+{
+    for (uint8_t i = 0U; i < count; ++i) {
+        if (strcmp(rows[i].name, text_of(name)) == 0) {
+            (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_FORMAT), rows[i].name,
+                           rows[i].detail);
+            return;
+        }
+    }
+}
+
+void operator_health_summary(operator_health_section_t section, const operator_health_inputs_t *in,
+                             operator_health_summary_t *summary)
+{
+    operator_health_row_t rows[OPERATOR_HEALTH_ROWS];
+    const uint8_t count = operator_health_rows(section, in, rows, OPERATOR_HEALTH_ROWS);
+    char value[112];
+
+    (void)memset(summary, 0, sizeof(*summary));
+    switch (section) {
+    case OPERATOR_HEALTH_SENSORS:
+        summary->state = measurement_health(in);
+        (void)snprintf(summary->state_text, sizeof(summary->state_text), "%s",
+                       warning_active(in) ? text_of(FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE) : measurement_text(in));
+        fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, summary->line, sizeof(summary->line));
+        fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS, summary->caption, sizeof(summary->caption));
+        break;
+    case OPERATOR_HEALTH_RUNTIME:
+        worst_part(rows, count, summary);
+        fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_UPTIME, summary->caption, sizeof(summary->caption));
+        break;
+    case OPERATOR_HEALTH_COMMUNICATION:
+        worst_part(rows, count, summary);
+        connection_text(in, value, sizeof(value));
+        (void)snprintf(summary->caption, sizeof(summary->caption), text_of(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_LINE_FORMAT),
+                       value);
+        break;
+    case OPERATOR_HEALTH_STORAGE:
+        worst_part(rows, count, summary);
+        fact_line(rows, count, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE, summary->caption, sizeof(summary->caption));
+        break;
+    case OPERATOR_HEALTH_MAINTENANCE:
+        summary->state = OPERATOR_HEALTH_FACT;
+        service_text(in->health, value, sizeof(value));
+        (void)snprintf(summary->line, sizeof(summary->line), text_of(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_LINE_FORMAT), value);
+        (void)snprintf(summary->caption, sizeof(summary->caption), text_of(FURNACE_HMI_UI_STRING_HEALTH_STARTS_LINE_FORMAT),
+                       (unsigned int)in->health->boot_count);
+        break;
+    default:
+        break;
+    }
+}

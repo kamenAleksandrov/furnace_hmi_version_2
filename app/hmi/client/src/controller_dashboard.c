@@ -425,3 +425,28 @@ void furnace_hmi_controller_dashboard_state(const furnace_hmi_controller_observa
         s->fan_running = bool_value(o->fan_feedback == FAN_SPINNING, validity);
     }
 }
+
+void furnace_hmi_controller_conditions(const furnace_hmi_controller_observation_t *o,
+                                       furnace_hmi_controller_conditions_t *c)
+{
+    (void)memset(c, 0, sizeof(*c));
+    c->link = (uint8_t)o->availability;
+    if (o->status_valid && o->availability != FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE) {
+        c->status_known = true;
+        c->measurement_state = o->measurement_state;
+        c->storage = o->storage;
+        c->log_persistent = o->log_persistent;
+        c->store_readiness = o->store_readiness;
+        c->warning_active = o->warning_active;
+    }
+    c->protocol_known = o->controller_version_known;
+    if (c->protocol_known) {
+        c->protocol_major = o->controller_proto_major;
+        c->protocol_minor = o->controller_proto_minor;
+    }
+    c->frames_dropped = o->frames_dropped;
+    c->frames_ignored = o->frames_ignored;
+    c->event_gaps = o->event_gaps;
+    c->snapshots_incomplete = o->snapshots_incomplete;
+    c->write_shortfalls = o->write_shortfalls;
+}

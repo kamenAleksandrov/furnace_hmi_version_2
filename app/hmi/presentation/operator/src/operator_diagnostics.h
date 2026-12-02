@@ -82,4 +82,63 @@ const char *operator_subsystem_name(uint8_t subsystem, char *buffer, size_t capa
 void operator_subsystem_detail(const furnace_hmi_controller_subsystem_t *subsystem, char *buffer,
                                size_t capacity);
 
+/* ---- WI-H13-c2: the health dashboard ------------------------------------------------------- */
+
+/* The dashboard's sections, in the owner's order (2026-12-01). */
+typedef enum {
+    OPERATOR_HEALTH_SENSORS = 0,
+    OPERATOR_HEALTH_RUNTIME,
+    OPERATOR_HEALTH_COMMUNICATION,
+    OPERATOR_HEALTH_STORAGE,
+    OPERATOR_HEALTH_MAINTENANCE,
+    OPERATOR_HEALTH_SECTIONS,
+} operator_health_section_t;
+
+/* A row or a section without a health state: a fact. */
+#define OPERATOR_HEALTH_FACT 0xFFU
+/* The most rows one section has (Runtime: six parts, the uptime and the reset cause). */
+#define OPERATOR_HEALTH_ROWS 8U
+
+/* What the dashboard is built from; every pointer but health may be NULL (then "not known"). */
+typedef struct {
+    const furnace_hmi_controller_health_t *health;
+    const furnace_hmi_controller_conditions_t *conditions;
+    const furnace_hmi_controller_recording_t *recording;
+    const furnace_hmi_dashboard_state_t *state;
+} operator_health_inputs_t;
+
+/* One part of a section: a reported subsystem with its state, or a fact (OPERATOR_HEALTH_FACT). */
+typedef struct {
+    char name[48];
+    char detail[112];
+    uint8_t state;
+} operator_health_row_t;
+
+/* A section as its card shows it: its state, the state's text, and two lines. */
+typedef struct {
+    uint8_t state;
+    char state_text[48];
+    char line[112];
+    char caption[112];
+} operator_health_summary_t;
+
+/*
+ * A section's parts in order. A subsystem the controller did not report is UNKNOWN, "Not
+ * reported", never OK (DIAG-09). Returns the row count (at most capacity).
+ */
+uint8_t operator_health_rows(operator_health_section_t section, const operator_health_inputs_t *inputs,
+                             operator_health_row_t *rows, uint8_t capacity);
+
+/*
+ * A section's card. Runtime, Communication and Storage take their worst part, ranked FAULT,
+ * WARNING, UNKNOWN, OK as the controller ranks its overall state, and name it; Sensors the
+ * controller's measurement state (QUALIFIED OK; UNQUALIFIED and STALE WARNING; INVALID and
+ * QUALIFICATION_FAILED FAULT; startup qualification and not known UNKNOWN); Maintenance is facts.
+ */
+void operator_health_summary(operator_health_section_t section, const operator_health_inputs_t *inputs,
+                             operator_health_summary_t *summary);
+
+/* A health state's text; an unknown code reads as unknown, never as OK. */
+const char *operator_health_state_text(uint8_t state);
+
 #endif /* FURNACE_HMI_OPERATOR_DIAGNOSTICS_H */
