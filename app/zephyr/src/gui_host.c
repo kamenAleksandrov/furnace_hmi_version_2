@@ -132,6 +132,22 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
             furnace_hmi_controller_link_open_run_record(sequence);
         }
     }
+    {
+        /* WI-A06: the editors' newest draft to the controller's check, and its answer back. A check
+         * is of the newest draft only once the link reports that draft's number. */
+        furnace_hmi_program_draft_t draft;
+        uint32_t checked_draft = 0U;
+
+        if (furnace_hmi_operator_screens_take_program_check(&host->screens, &draft)) {
+            host->check_draft = furnace_hmi_controller_link_check_program(&draft);
+        }
+        if (furnace_hmi_controller_link_take_program_check(&host->program_check, &checked_draft,
+                                                           &host->program_check_seen)) {
+            (void)furnace_hmi_operator_screens_set_program_check(
+                &host->screens, &host->program_check,
+                host->check_draft != 0U && checked_draft == host->check_draft);
+        }
+    }
     /* The operator's requests go to the link thread; their outcomes come back as feedback. */
     while (furnace_hmi_operator_screens_take_request(&host->screens, &request)) {
         /* Static: a command holds a whole program (M21-7a); only the GUI context uses it. */

@@ -8,6 +8,8 @@ add_library(
   STATIC
   src/operator_content_checks.c
   src/screen_probe.c
+  # SIMULATION ONLY (WI-A06): the checks answer the editors' check as the controller does.
+  ../../../simulator/semantic_controller/src/simulated_program_check.c
 )
 add_library(
   furnace_hmi::operator_content_checks
@@ -17,6 +19,7 @@ add_library(
 target_include_directories(
   furnace_hmi_operator_content_checks
   PUBLIC include
+  PRIVATE ../../../simulator/semantic_controller/include
 )
 target_link_libraries(
   furnace_hmi_operator_content_checks

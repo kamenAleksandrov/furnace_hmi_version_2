@@ -1,5 +1,29 @@
 # Project status
 
+**Fact (2026-12-02, furnace WI-A06 editing helpers, slice 2 of 2, draft):** the editors show the controller's check of the draft instead of computing it (owner decisions 2026-12-02). Stacked on slice 1 (#38).
+- **Editors:** the program editor and the stage dialog hand the draft they draw to the check whenever it changes (`program_check_refresh` in `rebuild_page`). The first error, the curing estimate ("Curing estimate: 1 h 37 min.", or longer than recommended) and the Heating durations come from the newest answer. Heating durations are the plan's (`…` until one came). Hold durations stay the operator's. The field ranges from `CAPABILITIES` stay for the keypads and steppers.
+- **States:** while the newest draft is not yet answered the editors say "Checking with the controller…"; unanswered and refused say so. Editing goes on and Save stays offered (HMI-A06-SAVE-WHILE-CHECKING); Save is refused only for the newest answer's error. An older draft's answer is not shown as current.
+- **Rate fill:** a typed Heating duration (keypad, or +/- from the planned one) asks the controller for its rate. An exact rate is applied. Of the two nearest, the one closer to the typed duration is applied, with the note "No rate gives exactly 60 min: 1.6 °C/min gives 61 min." When both are equally close, the slower is applied (HMI-A06-FILL-TIE, recommended). No rise and no rate within the limits are said.
+- **Removed:** `curing_estimate_seconds`, `stage_rules_problem`, `stage_rules_text`, `editor_estimate_seconds`, `update_heating_relationship`, the reflow of Heating durations and the stage starts it kept. The labs' save acknowledgement uses the answer's estimate and recommended flag.
+- **Hosts:** the labs answer at once (`program_checker` in the content, the simulated controller; SIMULATION ONLY). The Zephyr GUI host hands the newest draft to the link and gives the screens its check, current only once the link reports that draft's number. A blank name is the editor's own error and is sent empty, so the stages are still checked (HMI-A06-NAME-CHECK).
+- **Not changed:** a stored program's durations and graph (Programs detail, Start) still come from the Zephyr app's `operator_library.c` and the labs' fixture minutes (HMI-A06-STORED-PREVIEW; slice 3 once decided). The labs' first Epoxy stage now reads 57 min in the editor (the plan from 23.0 °C), while its stored card says 50.
+- **Web demo (SIMULATION ONLY):** the same, from `requestProgramCheck`'s newest answer; `curingEstimateSeconds`, `stageRuleProblem`, `stageRuleText`, `reflowStages` and the rate/duration math in `changeStage` are removed.
+- **Checks, test-first:** `program_check_checks` in the operator content checks failed before the change. It covers: pending, unanswered and refused; an older draft's answer; the planned duration; the closer rate; the equally close rates; and a rate set after a typed duration. The web smoke test checks the removal, the estimate, the planned duration, the fill and an older answer. Six mutants of the screens' check handling were all killed. The labs' workflows run with the simulated checker.
+- **Results:**
+  - GCC `host-debug` 19/19.
+  - MSVC core 16/16, desktop 19/19, UI lab 18/18.
+  - Web smoke and workflows W1 to W11 pass.
+  - Zephyr operator, controller link and the workflow suites build and pass under Twister.
+  - Against firmware `link_pty` from #95: test_k, test_f, test_aa and test_i pass alone; operator W1 (edit and save) passes.
+  - The full client suite (test_b onwards) and operator W5 still fail as before (WI-E13).
+- **Review (AI, read-only):** no high-severity defect. Fixed:
+  - **D1:** a fill not yet answered was kept through later rate, target, kind or stage-order edits and could overwrite the operator's rate. A test reproduced it first.
+  - **D2:** a late answer could write durations after a stored program's dialog was discarded.
+  - **D3:** a Save with the fill unanswered kept the typed minutes as the planned ones; the duration is now unknown until planned.
+  - **D4:** the fill note stayed when another stage was selected.
+  - D2 to D4 have no dedicated test.
+- **Noted, unchanged:** Heating to Hold keeps the shown minutes as the Hold's duration, as before.
+
 **Fact (2026-12-02, furnace WI-A06 editing helpers, slice 1 of 2, draft):** the controller's check of an unsaved program draft reaches the HMI's client, and the labs and the web demo answer it as the controller does (owner decisions 2026-12-02, furnace prompts/53; furnace draft #95). Stacked on WI-F08 (#37). The screens do not use it yet: slice 2 moves the editor's errors, estimate, graph and the stage dialog's rate fill onto it and removes the copied rules and duration math.
 - **Codec:** synced at furnace 8523867 (`PROGRAM_CHECK` 0x0055, `PROGRAM_CHECK_RESULT` 0x8055, groups `plan_point` and `rate_option`); `--against` passes.
 - **Client:** `furnace_hmi_controller_client_check_program` numbers each draft; one check is in flight, as the controller holds one, and only the newest draft waits for it. The state is PENDING, ANSWERED, UNANSWERED (no answer in 3 s: sent again) or REFUSED (`NOT_CONFIGURED`, or an older controller's `UNSUPPORTED_MESSAGE`). `QUEUE_FULL` waits 0.5 s; a session refusal waits for the reopened session. An older draft's answer is kept and marked by its number, so the editor can show it as stale. A new controller session drops the answer and checks the newest draft again. The client sends the controller's stage layout: a Heating stage without a duration, a Hold without target and rate. Shared types: `furnace_hmi/program_check_model.h` (with the controller's reason and field codes).

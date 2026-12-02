@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1327 of 1327 strings; missing entries are NULL and fall back to English. */
+/* en: 1339 of 1339 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -1335,6 +1335,18 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ABANDONED] = "Abandoned",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_RESULT_FORMAT] = "Result %u",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_NO_STAGES] = "No stages were recorded.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_VALUE_PENDING] = "\xE2\x80\xA6",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING] = "Checking with the controller\xE2\x80\xA6",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_UNANSWERED] = "Controller not answering: durations and estimate not checked.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_REFUSED] = "The controller cannot check this program.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_FORMAT] = "Curing estimate: %s.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_LONG_FORMAT] = "Curing estimate: %s, longer than recommended.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME_LONG_FORMAT] = "Program name: at most %u characters.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME_CHARACTERS] = "Program name: a character the controller does not accept.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NOT_ACCEPTED] = "The controller does not accept this program.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NEAREST_FORMAT] = "No rate gives exactly %ld min: %s \xC2\xB0" "C/min gives %ld min.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NO_RISE] = "This stage does not rise: its duration cannot be set.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_UNAVAILABLE] = "No rate within the limits gives this duration.",
 };
 
 const furnace_hmi_ui_language_info_t furnace_hmi_ui_language_catalogue[FURNACE_HMI_UI_LANGUAGE_COUNT] = {

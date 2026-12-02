@@ -1789,8 +1789,8 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
         !tap_row_text(context, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_EPOXY_1)) ||
          !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_EDIT_PROGRAM) ||
          context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
-         /* First stage card: its detail line is "50 min  ·  0.3 C/min". */
-         !tap_label_button(context, "50 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") ||
+         /* First stage card: its detail line is "57 min  ·  0.3 C/min", the controller's plan from 23.0 C (WI-A06). */
+         !tap_label_button(context, "57 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") ||
          context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR ||
          !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HOLD) ||
          !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES) ||
@@ -1913,7 +1913,7 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
     if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL) ||
         !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_EDIT_PROGRAM) ||
         context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
-        !tap_label_button(context, "50 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") ||
+        !tap_label_button(context, "57 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") ||
         context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR ||
         context->explorer.stage_dialog == NULL || context->explorer.staged_stage_count != 4U ||
         !tap_object(stage_dialog_top(context, 2U)) ||
@@ -1934,7 +1934,7 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
         context->explorer.stage_dialog != NULL || context->explorer.program_editor_dirty ||
         context->explorer.staged_stage_count != 4U ||
         /* The editor shows the original stages again: no added 20-minute 60 C ramp. */
-        find_label(context->explorer.content, "50 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") == NULL ||
+        find_label(context->explorer.content, "57 min  \xC2\xB7  0.3 \xC2\xB0" "C/min") == NULL ||
         find_label(context->explorer.content, "20 min  \xC2\xB7  1 \xC2\xB0" "C/min") != NULL) {
         fprintf(stderr, "Stage dialog add/move/delete/discard failed\n"); return 3;
     }

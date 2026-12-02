@@ -27,6 +27,8 @@
 #define OPERATOR_MUTED OPERATOR_THEME_MUTED
 #define OPERATOR_PLANNED operator_color(FURNACE_HMI_COLOR_GRAPH_PLAN)
 #define OPERATOR_COOLING_ESTIMATE operator_color(FURNACE_HMI_COLOR_GRAPH_COOLING_PLAN)
+/* WI-A06: a Heating stage's duration before the controller's plan has given it. */
+#define OPERATOR_MINUTES_UNKNOWN (-1)
 #define OPERATOR_COOLING_DASH 6.0
 #define OPERATOR_COOLING_GAP 4.0
 #define OPERATOR_RUNNING operator_color(FURNACE_HMI_COLOR_STATE_RUNNING)
@@ -489,6 +491,9 @@ static void format_keyboard_value(char *buffer, size_t capacity, int32_t value, 
 static bool rebuild_page_keeping_modal(furnace_hmi_operator_screens_t *explorer);
 static void manual_within_limits(furnace_hmi_operator_screens_t *explorer);
 
+static void program_check_reset(furnace_hmi_operator_screens_t *explorer);
+static void drop_fill(furnace_hmi_operator_screens_t *explorer);
+
 static void clear_staged_session(furnace_hmi_operator_screens_t *explorer)
 {
     memset(explorer->staged_valid, 0, sizeof(explorer->staged_valid));
@@ -502,6 +507,7 @@ static void clear_staged_session(furnace_hmi_operator_screens_t *explorer)
     explorer->program_editor_dirty = false;
     explorer->program_editor_name[0] = '\0';
     explorer->editor_base_valid = false;
+    program_check_reset(explorer);
 }
 
 static void store_selected_stage_draft(furnace_hmi_operator_screens_t *explorer)
@@ -522,6 +528,9 @@ static void store_selected_stage_draft(furnace_hmi_operator_screens_t *explorer)
 static void load_stage_draft(furnace_hmi_operator_screens_t *explorer, uint8_t index)
 {
     const operator_stage_fixture_t stage = program_stage(explorer, index);
+    if (index != explorer->selected_stage) {
+        drop_fill(explorer); /* WI-A06: a fill and its note are the stage's that asked (review D1, D4) */
+    }
     explorer->selected_stage = index;
     if (explorer->staged_valid[index]) {
         explorer->draft_target_c = explorer->staged_targets[index];
@@ -543,34 +552,8 @@ static void load_stage_draft(furnace_hmi_operator_screens_t *explorer, uint8_t i
         explorer->draft_cooling_rate_enabled = false;
         explorer->draft_rate_tenths_c_per_minute = 10;
     }
-    explorer->draft_heating_duration_drives_rate = false;
 }
 
-static void update_heating_relationship(furnace_hmi_operator_screens_t *explorer)
-{
-    if (explorer == NULL || explorer->draft_stage_kind != OPERATOR_DRAFT_STAGE_HEATING) {
-        return;
-    }
-    int32_t rate = explorer->draft_rate_tenths_c_per_minute;
-    if (rate <= 0) {
-        rate = 1;
-    }
-    const int32_t start_temperature = explorer->selected_stage == 0
-        ? reference_start_c(explorer, explorer->draft_target_c)
-        : program_stage(explorer, explorer->selected_stage - 1U).target_c;
-    const int64_t change = explorer->draft_target_c > start_temperature
-        ? (int64_t)explorer->draft_target_c - start_temperature : (int64_t)start_temperature - explorer->draft_target_c;
-    if (explorer->draft_heating_duration_drives_rate) {
-        const int32_t duration = explorer->draft_duration_minutes > 0
-            ? explorer->draft_duration_minutes : 1;
-        int64_t result = (change * 10 + duration - 1) / duration;
-        explorer->draft_rate_tenths_c_per_minute = result > INT32_MAX ? INT32_MAX : (int32_t)(result > 0 ? result : 1);
-    }
-    else {
-        int64_t result = (change * 10 + rate - 1) / rate;
-        explorer->draft_duration_minutes = result > INT32_MAX ? INT32_MAX : (int32_t)(result > 0 ? result : 1);
-    }
-}
 
 /* One source for summaries, nodes and stage cards: the stored stage, or the
  * open edit session's copy of it. Nothing here reaches the controller until
@@ -697,7 +680,6 @@ typedef struct {
     int32_t target;
     int32_t rate;
     int32_t duration;
-    int32_t start;
     uint8_t kind;
     bool cooling_rate_enabled;
     bool valid;
@@ -711,7 +693,6 @@ static operator_stage_slot_t stage_slot_get(const furnace_hmi_operator_screens_t
     slot.target = explorer->staged_targets[index];
     slot.rate = explorer->staged_rates[index];
     slot.duration = explorer->staged_durations[index];
-    slot.start = explorer->stage_starts[index];
     slot.kind = explorer->staged_kinds[index];
     slot.cooling_rate_enabled = explorer->staged_cooling_rate_enabled[index];
     slot.valid = explorer->staged_valid[index];
@@ -726,7 +707,6 @@ static void stage_slot_set(furnace_hmi_operator_screens_t *explorer, size_t inde
     explorer->staged_targets[index] = slot->target;
     explorer->staged_rates[index] = slot->rate;
     explorer->staged_durations[index] = slot->duration;
-    explorer->stage_starts[index] = slot->start;
     explorer->staged_kinds[index] = slot->kind;
     explorer->staged_cooling_rate_enabled[index] = slot->cooling_rate_enabled;
     explorer->staged_valid[index] = slot->valid;
@@ -739,7 +719,6 @@ static void stage_set_take(const furnace_hmi_operator_screens_t *explorer, furna
     memcpy(set->targets, explorer->staged_targets, sizeof(set->targets));
     memcpy(set->rates, explorer->staged_rates, sizeof(set->rates));
     memcpy(set->durations, explorer->staged_durations, sizeof(set->durations));
-    memcpy(set->starts, explorer->stage_starts, sizeof(set->starts));
     memcpy(set->kinds, explorer->staged_kinds, sizeof(set->kinds));
     memcpy(set->cooling_rate_enabled, explorer->staged_cooling_rate_enabled, sizeof(set->cooling_rate_enabled));
     memcpy(set->valid, explorer->staged_valid, sizeof(set->valid));
@@ -755,7 +734,6 @@ static void stage_set_restore(furnace_hmi_operator_screens_t *explorer, const fu
     memcpy(explorer->staged_targets, set->targets, sizeof(set->targets));
     memcpy(explorer->staged_rates, set->rates, sizeof(set->rates));
     memcpy(explorer->staged_durations, set->durations, sizeof(set->durations));
-    memcpy(explorer->stage_starts, set->starts, sizeof(set->starts));
     memcpy(explorer->staged_kinds, set->kinds, sizeof(set->kinds));
     memcpy(explorer->staged_cooling_rate_enabled, set->cooling_rate_enabled, sizeof(set->cooling_rate_enabled));
     memcpy(explorer->staged_valid, set->valid, sizeof(set->valid));
@@ -775,7 +753,9 @@ static bool stage_set_changed(const furnace_hmi_operator_screens_t *explorer, co
     for (size_t index = 0U; index < set->count; ++index) {
         if (explorer->staged_targets[index] != set->targets[index] ||
             explorer->staged_rates[index] != set->rates[index] ||
-            explorer->staged_durations[index] != set->durations[index] ||
+            /* A Heating duration is the controller's plan (WI-A06), not the operator's. */
+            (explorer->staged_kinds[index] == OPERATOR_DRAFT_STAGE_HOLD &&
+             explorer->staged_durations[index] != set->durations[index]) ||
             explorer->staged_kinds[index] != set->kinds[index]) {
             return true;
         }
@@ -800,31 +780,15 @@ static int32_t stage_start_temperature(const furnace_hmi_operator_screens_t *exp
                        : explorer->staged_targets[index - 1U];
 }
 
-static void stage_session_record_starts(furnace_hmi_operator_screens_t *explorer)
-{
-    for (size_t index = 0U; index < explorer->staged_stage_count; ++index) {
-        explorer->stage_starts[index] = stage_start_temperature(explorer, index);
-    }
-}
-
-/* Web inheritTargets and reflowStages: a Hold keeps the previous target; a
- * stage with a rate whose starting temperature changed keeps its rate and gets
- * a new duration. Starts travel with their stage when stages move. */
+/* Web inheritTargets: a Hold shows the temperature it holds, the previous target. A Heating
+ * stage's duration is the controller's plan (WI-A06): the next check gives it. */
 static void stage_session_reflow(furnace_hmi_operator_screens_t *explorer)
 {
     for (size_t index = 0U; index < explorer->staged_stage_count; ++index) {
-        const int32_t start = stage_start_temperature(explorer, index);
         if (explorer->staged_kinds[index] == OPERATOR_DRAFT_STAGE_HOLD) {
-            explorer->staged_targets[index] = start;
-        }
-        else if (start != explorer->stage_starts[index] && explorer->staged_rates[index] > 0) {
-            const int64_t change = llabs((int64_t)explorer->staged_targets[index] - start);
-            const int64_t rate = explorer->staged_rates[index];
-            const int64_t minutes = (change * 10 + rate - 1) / rate;
-            explorer->staged_durations[index] = minutes < 1 ? 1 : (minutes > INT32_MAX ? INT32_MAX : (int32_t)minutes);
+            explorer->staged_targets[index] = stage_start_temperature(explorer, index);
         }
     }
-    stage_session_record_starts(explorer);
 }
 
 /* Fold the open draft into the session, reflow, and reload the draft. */
@@ -857,7 +821,6 @@ static void begin_stage_session(furnace_hmi_operator_screens_t *explorer, furnac
     explorer->staged_program = explorer->selected_program;
     explorer->staged_stage_count = (uint8_t)count;
     explorer->staged_session_active = true;
-    stage_session_record_starts(explorer);
     stage_session_reflow(explorer);
     stage_set_take(explorer, &explorer->stage_baseline);
     explorer->stage_session_open = true;
@@ -876,6 +839,7 @@ static void stage_session_move(furnace_hmi_operator_screens_t *explorer, size_t 
         to = count - 1U;
     }
     if (to != from) {
+        drop_fill(explorer); /* WI-A06: the stages move under a fill's index (review D1) */
         const operator_stage_slot_t moving = stage_slot_get(explorer, from);
         if (from < to) {
             for (size_t index = from; index < to; ++index) {
@@ -916,12 +880,12 @@ static void stage_session_add_after(furnace_hmi_operator_screens_t *explorer)
     memset(&slot, 0, sizeof(slot));
     slot.target = target;
     slot.rate = 10;
-    slot.duration = target - start > 1 ? target - start : 1;
-    slot.start = start;
+    slot.duration = OPERATOR_MINUTES_UNKNOWN; /* the controller's plan gives it (WI-A06) */
     slot.kind = (uint8_t)OPERATOR_DRAFT_STAGE_HEATING;
     slot.valid = true;
     stage_slot_set(explorer, at, &slot);
     explorer->staged_stage_count = (uint8_t)(count + 1U);
+    drop_fill(explorer); /* WI-A06: the stages after it move under a fill's index (review D1) */
     explorer->selected_stage = (uint8_t)at;
     stage_session_reflow(explorer);
     load_stage_draft(explorer, explorer->selected_stage);
@@ -934,6 +898,7 @@ static void stage_session_delete(furnace_hmi_operator_screens_t *explorer)
     if (count < 2U || explorer->selected_stage >= count) {
         return;
     }
+    drop_fill(explorer); /* WI-A06: another stage takes this place (review D1) */
     for (size_t index = explorer->selected_stage; index + 1U < count; ++index) {
         const operator_stage_slot_t slot = stage_slot_get(explorer, index + 1U);
         stage_slot_set(explorer, index, &slot);
@@ -948,10 +913,12 @@ static void stage_session_delete(furnace_hmi_operator_screens_t *explorer)
     load_stage_draft(explorer, explorer->selected_stage);
 }
 
-/* ---- M21-7d: the controller's limits, rules and estimate -------------------------------------
- * The editors check a program as the controller does (furnace core/program) against the limits it
- * reported, and estimate its curing from the planning reference as the controller does; the
- * controller validates every save anyway. */
+/* ---- M21-7d and WI-A06: the controller's limits, and its check of the editors' draft ----------
+ * The editors keep only the field ranges the controller reported (CAPABILITIES). Everything
+ * else is the controller's answer to PROGRAM_CHECK (furnace core/program): the draft's first
+ * error, its curing estimate, the Heating durations of its plan, and the rate for a typed
+ * Heating duration. The labs' simulated controller answers the same; a check stores nothing, and
+ * the controller validates every save anyway. */
 
 /* The planning reference in whole degrees (nearest); without one, `otherwise`: no assumed
  * temperature is invented (interface, PROG-14). */
@@ -970,132 +937,372 @@ static bool editing_offered(const furnace_hmi_operator_screens_t *explorer)
     return explorer->program_limits.known && explorer->planning_reference.known;
 }
 
-/* The controller's curing estimate in seconds (PROF-06): each Heating stage from the previous
- * Heating target, the first from the planning reference, rounded up to a second; a stage already
- * at its target takes none; a Hold its minutes. */
-static int64_t curing_estimate_seconds(const furnace_hmi_operator_screens_t *explorer, const uint8_t *kinds,
-                                       const int32_t *targets_c, const int32_t *rates,
-                                       const int32_t *minutes, size_t count)
+static bool text_is_blank(const char *text);
+
+/* A draft is being edited: the program editor, or the stage dialog of a stored program. */
+static bool editing_draft_shown(const furnace_hmi_operator_screens_t *explorer)
 {
-    int64_t from = explorer->planning_reference.decicelsius;
-    int64_t seconds = 0;
-    for (size_t index = 0U; index < count; ++index) {
-        if (kinds[index] == OPERATOR_DRAFT_STAGE_HOLD) {
-            seconds += minutes[index] > 0 ? (int64_t)minutes[index] * 60 : 0;
-            continue;
-        }
-        const int64_t target = (int64_t)targets_c[index] * 10;
-        if (target > from && rates[index] > 0) {
-            seconds += ((target - from) * 60 + rates[index] - 1) / rates[index];
-        }
-        from = target;
-    }
-    return seconds;
+    return explorer->program_editor_active || explorer->stage_session_open;
 }
 
-/* The first problem with these stages under the controller's rules, in stage order; the stage's
- * index in *at, or count for the total. `editor` picks the program editor's texts. */
-static furnace_hmi_ui_string_id_t stage_rules_problem(const furnace_hmi_operator_screens_t *explorer,
-                                                      const uint8_t *kinds, const int32_t *targets_c,
-                                                      const int32_t *rates, const int32_t *minutes,
-                                                      size_t count, bool editor, size_t *at)
+/* The name the draft is checked with: the program editor's as typed, else the stored program's. */
+static const char *editing_name(const furnace_hmi_operator_screens_t *explorer)
 {
-    const furnace_hmi_operator_program_limits_t *limits = &explorer->program_limits;
-    bool heated = false;
-    int32_t previous = 0;
+    return explorer->program_editor_active ? explorer->program_editor_name
+                                           : program_name_text(explorer, explorer->selected_program);
+}
+
+/* The draft as the controller checks it. A blank name is the editor's own error and is sent
+ * empty (not checked), so the stages are still checked: the controller reports the name first. */
+static void editing_draft(const furnace_hmi_operator_screens_t *explorer, furnace_hmi_program_draft_t *draft)
+{
+    (void)memset(draft, 0, sizeof(*draft));
+    const char *name = editing_name(explorer);
+    if (!text_is_blank(name)) {
+        copy_text_bounded(draft->name, sizeof(draft->name), name);
+    }
+    size_t count = explorer->stage_session_open ? stage_session_count(explorer) : editor_stage_count(explorer);
+    count = count > FURNACE_HMI_PROGRAM_CHECK_MAX_STAGES ? FURNACE_HMI_PROGRAM_CHECK_MAX_STAGES : count;
+    draft->stage_count = (uint8_t)count;
     for (size_t index = 0U; index < count; ++index) {
-        furnace_hmi_ui_string_id_t problem = FURNACE_HMI_UI_STRING_COUNT;
-        *at = index;
-        if (kinds[index] == OPERATOR_DRAFT_STAGE_HOLD) {
-            if (!limits->hold_allowed) {
-                problem = FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_KIND_FORMAT;
-            }
-            else if (!heated) {
-                problem = FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT;
-            }
-            else if (minutes[index] < 1) {
-                problem = editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_DURATION_FORMAT
-                                 : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_DURATION_FORMAT;
-            }
-            else if (minutes[index] > limits->curing_max_minutes) {
-                problem = FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT;
-            }
-        }
-        else if (targets_c[index] < limits->target_min_c || targets_c[index] > limits->target_max_c) {
-            problem = editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_TARGET_FORMAT
-                             : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TARGET_FORMAT;
-        }
-        else if (heated && targets_c[index] <= previous) {
-            problem = FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_START_FORMAT;
-        }
-        else if (rates[index] < limits->rate_min_tenths || rates[index] > limits->rate_max_tenths) {
-            problem = editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_RATE_FORMAT
-                             : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_RATE_FORMAT;
+        const operator_stage_fixture_t stage = program_stage(explorer, index);
+        furnace_hmi_program_check_stage_t *out = &draft->stages[index];
+        if (fixture_stage_kind(&stage) == OPERATOR_DRAFT_STAGE_HOLD) {
+            out->kind = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_STAGE_HOLD;
+            out->duration_minutes = stage.duration_minutes > 0 ? (uint32_t)stage.duration_minutes : 0U;
         }
         else {
-            heated = true;
-            previous = targets_c[index];
-        }
-        if (problem != FURNACE_HMI_UI_STRING_COUNT) {
-            return problem;
+            out->kind = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING;
+            out->target_decicelsius = stage.target_c * 10;
+            out->rate_decicelsius_per_min = stage.delta_c_per_minute;
         }
     }
-    *at = count;
-    if (curing_estimate_seconds(explorer, kinds, targets_c, rates, minutes, count) >
-        (int64_t)limits->curing_max_minutes * 60) {
-        return FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TOTAL_FORMAT;
-    }
-    return FURNACE_HMI_UI_STRING_COUNT;
+    draft->fill_stage = explorer->fill_stage;
+    draft->fill_minutes = explorer->fill_stage == FURNACE_HMI_PROGRAM_CHECK_NO_FILL ? 0U : explorer->fill_minutes;
 }
 
-/* The problem as its text: a stage's number, or the controller's longest curing. */
-static void stage_rules_text(const furnace_hmi_operator_screens_t *explorer, furnace_hmi_ui_string_id_t problem,
-                             size_t at, char *buffer, size_t capacity)
+/* The check's answer when it is of the draft shown; NULL while that draft is not yet checked. */
+static const furnace_hmi_program_check_answer_t *current_answer(const furnace_hmi_operator_screens_t *explorer)
+{
+    if (!explorer->check_draft_valid || explorer->check_untaken || !explorer->check_current ||
+        explorer->check.state != (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED || !explorer->check.answer_known ||
+        explorer->check.answer.number != explorer->check.asked) {
+        return NULL;
+    }
+    return &explorer->check.answer;
+}
+
+/* A stage of the draft not yet copied into the session is copied as it is shown. */
+static void stage_shown_stage(furnace_hmi_operator_screens_t *explorer, size_t index)
+{
+    if (index >= FURNACE_HMI_OPERATOR_MAX_STAGES || explorer->staged_valid[index] ||
+        !explorer->staged_session_active || explorer->staged_program != explorer->selected_program) {
+        return;
+    }
+    const operator_stage_fixture_t stage = program_stage(explorer, index);
+    explorer->staged_targets[index] = stage.target_c;
+    explorer->staged_rates[index] = stage.delta_c_per_minute;
+    explorer->staged_durations[index] = stage.duration_minutes;
+    explorer->staged_kinds[index] = (uint8_t)fixture_stage_kind(&stage);
+    explorer->staged_cooling_rate_enabled[index] = false;
+    explorer->staged_valid[index] = true;
+}
+
+/* A stage of the open session (or the stage dialog's draft) takes a value from the answer. */
+static void set_stage_minutes(furnace_hmi_operator_screens_t *explorer, size_t index, int32_t minutes)
+{
+    stage_shown_stage(explorer, index);
+    if (index < FURNACE_HMI_OPERATOR_MAX_STAGES && explorer->staged_valid[index]) {
+        explorer->staged_durations[index] = minutes;
+    }
+    if (explorer->stage_session_open && index == explorer->selected_stage) {
+        explorer->draft_duration_minutes = minutes;
+    }
+}
+
+static void set_stage_rate(furnace_hmi_operator_screens_t *explorer, size_t index, int32_t rate)
+{
+    stage_shown_stage(explorer, index);
+    if (index < FURNACE_HMI_OPERATOR_MAX_STAGES && explorer->staged_valid[index]) {
+        explorer->staged_rates[index] = rate;
+    }
+    if (explorer->stage_session_open && index == explorer->selected_stage) {
+        explorer->draft_rate_tenths_c_per_minute = rate;
+    }
+}
+
+static int32_t minutes_of_seconds(uint32_t seconds)
+{
+    return (int32_t)((seconds + 59U) / 60U);
+}
+
+/* The rate fill the controller answered (owner 2026-12-02): an exact rate, or the closer of the
+ * two nearest (equally close: the slower, HMI-A06-FILL-TIE), applied with a note saying so. */
+static void apply_fill(furnace_hmi_operator_screens_t *explorer, const furnace_hmi_program_check_answer_t *a)
+{
+    const uint8_t stage = explorer->check_draft.fill_stage;
+    const uint32_t wanted_s = explorer->check_draft.fill_minutes * 60U;
+    explorer->fill_note[0] = '\0';
+    if ((a->fill_result == (uint8_t)FURNACE_HMI_PROGRAM_FILL_EXACT ||
+         a->fill_result == (uint8_t)FURNACE_HMI_PROGRAM_FILL_NEAREST) &&
+        a->fill_option_count > 0U && a->fill_option_count <= 2U) {
+        const furnace_hmi_program_rate_option_t *chosen = &a->fill_options[0];
+        if (a->fill_option_count == 2U) {
+            const furnace_hmi_program_rate_option_t *other = &a->fill_options[1];
+            const uint32_t d0 = chosen->stage_s > wanted_s ? chosen->stage_s - wanted_s : wanted_s - chosen->stage_s;
+            const uint32_t d1 = other->stage_s > wanted_s ? other->stage_s - wanted_s : wanted_s - other->stage_s;
+            if (d1 < d0 || (d1 == d0 && other->rate_decicelsius_per_min < chosen->rate_decicelsius_per_min)) {
+                chosen = other;
+            }
+        }
+        set_stage_rate(explorer, stage, chosen->rate_decicelsius_per_min);
+        set_stage_minutes(explorer, stage, minutes_of_seconds(chosen->stage_s));
+        if (a->fill_result == (uint8_t)FURNACE_HMI_PROGRAM_FILL_NEAREST) {
+            char rate[24];
+            format_decicelsius(chosen->rate_decicelsius_per_min, rate, sizeof(rate));
+            (void)snprintf(explorer->fill_note, sizeof(explorer->fill_note),
+                           ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NEAREST_FORMAT),
+                           (long)explorer->check_draft.fill_minutes, rate,
+                           (long)minutes_of_seconds(chosen->stage_s));
+        }
+        return;
+    }
+    copy_text_bounded(explorer->fill_note, sizeof(explorer->fill_note),
+                      ui_string(a->fill_result == (uint8_t)FURNACE_HMI_PROGRAM_FILL_NO_RISE
+                                    ? FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NO_RISE
+                                    : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_UNAVAILABLE));
+}
+
+/* Take what the current answer gives the draft: the Heating durations of its plan and a rate
+ * fill. True when that changed the draft (a fill), which is then checked again. */
+static bool apply_check(furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_program_check_answer_t *a = current_answer(explorer);
+    if (a == NULL) {
+        return false;
+    }
+    const furnace_hmi_program_draft_t *draft = &explorer->check_draft;
+    for (size_t index = 0U; index < draft->stage_count && index < a->plan_count; ++index) {
+        if (draft->stages[index].kind == (uint8_t)FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING) {
+            const uint32_t from = index == 0U ? 0U : a->plan[index - 1U].end_s;
+            const uint32_t end = a->plan[index].end_s;
+            set_stage_minutes(explorer, index, minutes_of_seconds(end > from ? end - from : 0U));
+        }
+    }
+    if (draft->fill_stage == FURNACE_HMI_PROGRAM_CHECK_NO_FILL || draft->fill_stage != explorer->fill_stage) {
+        return false;
+    }
+    apply_fill(explorer, a);
+    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
+    explorer->fill_minutes = 0U;
+    return true;
+}
+
+/* Hand the draft shown to the check when it changed (before the editors are drawn). With the
+ * labs' checker the answer comes at once, and a fill it applied is checked again. */
+static void program_check_refresh(furnace_hmi_operator_screens_t *explorer)
+{
+    if (!editing_draft_shown(explorer)) {
+        return;
+    }
+    for (size_t pass = 0U; pass < 3U; ++pass) {
+        furnace_hmi_program_draft_t draft;
+        editing_draft(explorer, &draft);
+        if (explorer->check_draft_valid && memcmp(&draft, &explorer->check_draft, sizeof(draft)) == 0) {
+            /* Checked already: what the answer gives is shown (also on a stage copied since). */
+            if (!apply_check(explorer)) {
+                return;
+            }
+            continue;
+        }
+        explorer->check_draft = draft;
+        explorer->check_draft_valid = true;
+        if (explorer->program_checker == NULL) {
+            explorer->check_untaken = true;
+            explorer->check_current = false;
+            return;
+        }
+        explorer->check_number++;
+        explorer->check.asked = explorer->check_number;
+        explorer->check.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+        explorer->check.answer_known = true;
+        explorer->program_checker(explorer->program_checker_context, &draft, &explorer->program_limits,
+                                  &explorer->planning_reference, explorer->check_number, &explorer->check.answer);
+        explorer->check_untaken = false;
+        explorer->check_current = true;
+        if (!apply_check(explorer)) {
+            return;
+        }
+    }
+}
+
+/* A typed Heating duration (the selected stage's): the controller's check finds its rate. */
+static void request_fill(furnace_hmi_operator_screens_t *explorer, int32_t minutes)
+{
+    explorer->draft_duration_minutes = minutes < 1 ? 1 : minutes;
+    explorer->fill_stage = explorer->selected_stage;
+    explorer->fill_minutes = (uint32_t)explorer->draft_duration_minutes;
+    explorer->fill_note[0] = '\0';
+}
+
+/* A fill not yet answered, and the note of one, go when the operator changes the stages: the
+ * answer would otherwise overwrite what the operator chose, or land on another stage. */
+static void drop_fill(furnace_hmi_operator_screens_t *explorer)
+{
+    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
+    explorer->fill_minutes = 0U;
+    explorer->fill_note[0] = '\0';
+}
+
+/* Forget the check of a draft no longer edited. */
+static void program_check_reset(furnace_hmi_operator_screens_t *explorer)
+{
+    explorer->check_draft_valid = false;
+    explorer->check_untaken = false;
+    explorer->check_current = false;
+    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
+    explorer->fill_minutes = 0U;
+    explorer->fill_note[0] = '\0';
+}
+
+/* The controller's error as the editors' text; false when it is not one the editor shows (the
+ * stage dialog leaves the name to the program editor). Ranges are the controller's limits. */
+static bool check_error_text(const furnace_hmi_operator_screens_t *explorer,
+                             const furnace_hmi_program_check_answer_t *a, bool editor, char *buffer,
+                             size_t capacity)
 {
     const furnace_hmi_operator_program_limits_t *limits = &explorer->program_limits;
-    const unsigned int stage = (unsigned int)at + 1U;
+    const unsigned int stage = a->error_stage == FURNACE_HMI_PROGRAM_CHECK_NO_STAGE ? 0U
+                                                                                   : (unsigned int)a->error_stage + 1U;
     const long hours = (long)(limits->curing_max_minutes / 60);
     const long minutes = (long)(limits->curing_max_minutes % 60);
+    const uint8_t reason = a->error_reason;
     char low[24];
     char high[24];
 
-    switch (problem) {
-    case FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TOTAL_FORMAT:
-        (void)snprintf(buffer, capacity, ui_string(problem), hours, minutes);
-        break;
-    case FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT:
-        (void)snprintf(buffer, capacity, ui_string(problem), stage, hours, minutes);
-        break;
-    case FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TARGET_FORMAT:
-    case FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_TARGET_FORMAT:
-        (void)snprintf(buffer, capacity, ui_string(problem), stage, (long)limits->target_min_c,
-                       (long)limits->target_max_c);
-        break;
-    case FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_RATE_FORMAT:
-    case FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_RATE_FORMAT:
+    switch (a->error_field) {
+    case FURNACE_HMI_PROGRAM_FIELD_NAME:
+        if (!editor) {
+            return false;
+        }
+        if (reason == FURNACE_HMI_PROGRAM_REASON_EMPTY || reason == FURNACE_HMI_PROGRAM_REASON_BLANK) {
+            copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME));
+        }
+        else if (reason == FURNACE_HMI_PROGRAM_REASON_TOO_LONG || reason == FURNACE_HMI_PROGRAM_REASON_EXCEEDS_LIMIT ||
+                 reason == FURNACE_HMI_PROGRAM_REASON_EXCEEDS_CAPACITY) {
+            (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME_LONG_FORMAT),
+                           (unsigned int)limits->name_max_code_points);
+        }
+        else {
+            copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME_CHARACTERS));
+        }
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_STAGE_COUNT:
+        if (reason == FURNACE_HMI_PROGRAM_REASON_EMPTY) {
+            copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NO_STAGES));
+        }
+        else {
+            (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_STAGES),
+                           (unsigned int)limits->max_stages);
+        }
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_STAGE_KIND:
+        (void)snprintf(buffer, capacity,
+                       ui_string(reason == FURNACE_HMI_PROGRAM_REASON_NO_PRECEDING_HEATING
+                                     ? FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT
+                                     : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_KIND_FORMAT),
+                       stage);
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_TARGET:
+        if (reason == FURNACE_HMI_PROGRAM_REASON_NOT_INCREASING) {
+            (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_START_FORMAT), stage);
+        }
+        else {
+            (void)snprintf(buffer, capacity,
+                           ui_string(editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_TARGET_FORMAT
+                                            : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TARGET_FORMAT),
+                           stage, (long)limits->target_min_c, (long)limits->target_max_c);
+        }
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_RATE:
         format_decicelsius(limits->rate_min_tenths, low, sizeof(low));
         format_decicelsius(limits->rate_max_tenths, high, sizeof(high));
-        (void)snprintf(buffer, capacity, ui_string(problem), stage, low, high);
-        break;
+        (void)snprintf(buffer, capacity,
+                       ui_string(editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_RATE_FORMAT
+                                        : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_RATE_FORMAT),
+                       stage, low, high);
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_HOLD_DURATION:
+        if (reason == FURNACE_HMI_PROGRAM_REASON_ABOVE_MAXIMUM) {
+            (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT),
+                           stage, hours, minutes);
+        }
+        else {
+            (void)snprintf(buffer, capacity,
+                           ui_string(editor ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_DURATION_FORMAT
+                                            : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_DURATION_FORMAT),
+                           stage);
+        }
+        return true;
+    case FURNACE_HMI_PROGRAM_FIELD_CURING_DURATION:
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_ERROR_TOTAL_FORMAT), hours,
+                       minutes);
+        return true;
     default:
-        (void)snprintf(buffer, capacity, ui_string(problem), stage);
-        break;
+        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NOT_ACCEPTED));
+        return true;
     }
 }
 
-/* Web stageErrors: the first problem, if any, in stage order. */
-static bool stage_session_error(const furnace_hmi_operator_screens_t *explorer, char *buffer, size_t capacity)
+/*
+ * What the editors say of the draft: true with its error (Save is then refused), else false with
+ * the fill note, the curing estimate, or where the check stands (owner 2026-12-02: while it is
+ * pending or unanswered the editors stay usable and say that what they show is not yet checked).
+ */
+static bool program_check_note(const furnace_hmi_operator_screens_t *explorer, bool editor, char *buffer,
+                               size_t capacity)
 {
-    size_t at = 0U;
     buffer[0] = '\0';
-    const furnace_hmi_ui_string_id_t problem = stage_rules_problem(
-        explorer, explorer->staged_kinds, explorer->staged_targets, explorer->staged_rates,
-        explorer->staged_durations, explorer->staged_stage_count, false, &at);
-    if (problem == FURNACE_HMI_UI_STRING_COUNT) {
+    if (editor && text_is_blank(editing_name(explorer))) {
+        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME));
+        return true;
+    }
+    const furnace_hmi_program_check_answer_t *a = current_answer(explorer);
+    if (a == NULL) {
+        furnace_hmi_ui_string_id_t state = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING;
+        if (!explorer->check_untaken && explorer->check_current) {
+            if (explorer->check.state == (uint8_t)FURNACE_HMI_PROGRAM_CHECK_UNANSWERED) {
+                state = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_UNANSWERED;
+            }
+            else if (explorer->check.state == (uint8_t)FURNACE_HMI_PROGRAM_CHECK_REFUSED) {
+                state = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_REFUSED;
+            }
+        }
+        copy_text_bounded(buffer, capacity, ui_string(state));
         return false;
     }
-    stage_rules_text(explorer, problem, at, buffer, capacity);
-    return true;
+    if (!a->valid && check_error_text(explorer, a, editor, buffer, capacity)) {
+        return true;
+    }
+    if (!editor && explorer->fill_note[0] != '\0') {
+        copy_text_bounded(buffer, capacity, explorer->fill_note);
+        return false;
+    }
+    const uint32_t minutes = (a->curing_estimate_s + 59U) / 60U;
+    char estimate[32];
+    (void)snprintf(estimate, sizeof(estimate), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_HOURS_MINUTES_LONG_FORMAT),
+                   (int)(minutes / 60U), (int)(minutes % 60U));
+    (void)snprintf(buffer, capacity,
+                   ui_string(a->exceeds_recommended ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_LONG_FORMAT
+                                                    : FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_FORMAT),
+                   estimate);
+    return false;
+}
+
+/* Web stageErrors: the stage dialog's note; true when it is an error of the stages. */
+static bool stage_session_error(const furnace_hmi_operator_screens_t *explorer, char *buffer, size_t capacity)
+{
+    return program_check_note(explorer, false, buffer, capacity);
 }
 
 /* Leave the dialog for the page it was opened from; `keep` saves the session. */
@@ -1107,6 +1314,12 @@ static void close_stage_session(furnace_hmi_operator_screens_t *explorer, bool k
     clear_modal(explorer);
     if (keep) {
         stage_session_sync(explorer);
+        /* A fill not yet answered goes with the dialog (WI-A06); the stage keeps its rate, and the
+         * duration typed is not its planned one (review D3). */
+        if (explorer->fill_stage < FURNACE_HMI_OPERATOR_MAX_STAGES && explorer->staged_valid[explorer->fill_stage] &&
+            explorer->staged_kinds[explorer->fill_stage] != OPERATOR_DRAFT_STAGE_HOLD) {
+            explorer->staged_durations[explorer->fill_stage] = OPERATOR_MINUTES_UNKNOWN;
+        }
         if (explorer->program_editor_active && stage_set_changed(explorer, &explorer->stage_baseline)) {
             explorer->program_editor_dirty = true;
         }
@@ -1114,7 +1327,12 @@ static void close_stage_session(furnace_hmi_operator_screens_t *explorer, bool k
     else {
         stage_set_restore(explorer, &explorer->stage_backup);
     }
+    drop_fill(explorer);
     explorer->stage_session_open = false;
+    if (!explorer->program_editor_active) {
+        /* No draft is edited any more: a late answer is of nothing shown (review D2). */
+        program_check_reset(explorer);
+    }
     explorer->page = explorer->stage_editor_origin;
     (void)rebuild_page(explorer);
 }
@@ -1154,7 +1372,7 @@ static void prepare_program_preview(furnace_hmi_operator_screens_t *explorer, co
     uint32_t minutes = 0;
     for (size_t i = 0; i < authored; ++i) {
         operator_stage_fixture_t stage = program_stage(explorer, i);
-        minutes += (uint32_t)stage.duration_minutes;
+        minutes += stage.duration_minutes > 0 ? (uint32_t)stage.duration_minutes : 0U;
         explorer->preview_graph_state.graph_samples[i + 1U].elapsed_seconds = minutes * 60U;
         explorer->preview_graph_state.graph_samples[i + 1U].planned_temperature_c = stage.target_c;
     }
@@ -3393,17 +3611,22 @@ static void keyboard_apply_value(furnace_hmi_operator_screens_t *explorer)
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_TARGET) {
         explorer->draft_target_c = numeric_value;
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_RATE) {
         explorer->draft_rate_tenths_c_per_minute = explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_COOL
             ? -numeric_value : numeric_value;
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
-   else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION) {
-       explorer->draft_duration_minutes = numeric_value;
-       update_heating_relationship(explorer);
-   }
+    else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION) {
+        /* A Hold's duration is the operator's; a Heating one asks the controller for its rate. */
+        if (explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_HOLD) {
+            explorer->draft_duration_minutes = numeric_value;
+        }
+        else {
+            request_fill(explorer, numeric_value);
+        }
+    }
     else if (target == OPERATOR_KEYBOARD_TARGET_STAGE_POSITION && numeric_value >= 1) {
         stage_session_move(explorer, (size_t)numeric_value - 1U);
     }
@@ -5148,15 +5371,19 @@ static bool build_program_editor(furnace_hmi_operator_screens_t *explorer)
     if (cancel == NULL || save == NULL) { return false; }
     lv_obj_set_flex_grow(cancel, 1);
     lv_obj_set_flex_grow(save, 1);
+    /* The controller's check (WI-A06): its first error disables Save; otherwise the curing
+     * estimate, or that the draft is still being checked or the controller is not answering. */
     char error[112];
-    if (program_editor_error(explorer, error, sizeof(error))) {
+    const bool invalid = program_editor_error(explorer, error, sizeof(error));
+    if (invalid) {
         lv_obj_add_state(save, LV_STATE_DISABLED);
-        if (count > 0U) {
-            lv_obj_t *note = create_label(explorer->content, error, &furnace_hmi_font_regular_14, OPERATOR_THEME_RED_TEXT);
-            if (note == NULL) { return false; }
-            lv_obj_set_width(note, lv_pct(100));
-            lv_obj_move_to_index(note, (int32_t)lv_obj_get_index(actions));
-        }
+    }
+    if (count > 0U && error[0] != '\0') {
+        lv_obj_t *note = create_label(explorer->content, error, &furnace_hmi_font_regular_14,
+                                      invalid ? OPERATOR_THEME_RED_TEXT : OPERATOR_MUTED);
+        if (note == NULL) { return false; }
+        lv_obj_set_width(note, lv_pct(100));
+        lv_obj_move_to_index(note, (int32_t)lv_obj_get_index(actions));
     }
     if (count > 0U) {
         size_grid_cards(list, 3U);
@@ -5595,8 +5822,13 @@ static bool make_stage_card(furnace_hmi_operator_screens_t *explorer, lv_obj_t *
                                                                 : FURNACE_HMI_UI_STRING_UI_LAB_STAGE_CARD_HEATING));
     (void)snprintf(temperature_text, sizeof(temperature_text),
                    ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_C), (long)fixture.target_c);
-    (void)snprintf(duration, sizeof(duration), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES),
-                   (long)fixture.duration_minutes);
+    if (fixture.duration_minutes < 0) { /* WI-A06: not yet planned by the controller */
+        copy_text_bounded(duration, sizeof(duration), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_PENDING));
+    }
+    else {
+        (void)snprintf(duration, sizeof(duration), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES),
+                       (long)fixture.duration_minutes);
+    }
     const long rate_tenths = labs((long)fixture.delta_c_per_minute);
     if (kind != OPERATOR_DRAFT_STAGE_HOLD && rate_tenths != 0L) {
         if (rate_tenths % 10L == 0L) {
@@ -6060,7 +6292,12 @@ static bool build_stage_dialog(furnace_hmi_operator_screens_t *explorer)
         (void)snprintf(rate, sizeof(rate), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECIMAL_FORMAT),
                        rate_tenths / 10L, rate_tenths % 10L);
     }
-    (void)snprintf(duration, sizeof(duration), "%ld", (long)explorer->draft_duration_minutes);
+    if (explorer->draft_duration_minutes < 0) {
+        copy_text_bounded(duration, sizeof(duration), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_PENDING));
+    }
+    else {
+        (void)snprintf(duration, sizeof(duration), "%ld", (long)explorer->draft_duration_minutes);
+    }
     if (!make_stage_field(explorer, fields, FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FIELD_TARGET, target, hold,
                           field_tone, OPERATOR_ACTION_DECREMENT_TARGET, OPERATOR_ACTION_INCREMENT_TARGET,
                           OPERATOR_KEYBOARD_TARGET_DRAFT_TARGET) ||
@@ -11219,6 +11456,7 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
     if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR && explorer->stage_session_open) {
         stage_session_sync(explorer);
     }
+    program_check_refresh(explorer); /* WI-A06: the draft drawn is the one checked */
     if (explorer->content != NULL && lv_obj_is_valid(explorer->content)) {
         lv_obj_delete(explorer->content);
     }
@@ -12054,65 +12292,11 @@ static bool text_is_blank(const char *text)
     return true;
 }
 
-/* The program draft's stages as the controller's rules take them. */
-typedef struct {
-    size_t count;
-    uint8_t kinds[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    int32_t targets[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    int32_t rates[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    int32_t minutes[FURNACE_HMI_OPERATOR_MAX_STAGES];
-} editor_rule_stages_t;
-
-static void editor_rule_stages(const furnace_hmi_operator_screens_t *explorer, editor_rule_stages_t *stages)
-{
-    const size_t count = editor_stage_count(explorer);
-    stages->count = count > FURNACE_HMI_OPERATOR_MAX_STAGES ? FURNACE_HMI_OPERATOR_MAX_STAGES : count;
-    for (size_t index = 0U; index < stages->count; ++index) {
-        const operator_stage_fixture_t stage = program_stage(explorer, index);
-        stages->kinds[index] = (uint8_t)fixture_stage_kind(&stage);
-        stages->targets[index] = stage.target_c;
-        stages->rates[index] = stage.delta_c_per_minute;
-        stages->minutes[index] = stage.duration_minutes;
-    }
-}
-
-/* Web programEditorErrors: the first problem with the open program draft. */
+/* Web programEditorErrors: the first problem with the open program draft, from the controller's
+ * check (WI-A06); otherwise buffer says where the check stands, or the curing estimate. */
 static bool program_editor_error(const furnace_hmi_operator_screens_t *explorer, char *buffer, size_t capacity)
 {
-    buffer[0] = '\0';
-    const size_t count = editor_stage_count(explorer);
-    furnace_hmi_ui_string_id_t problem = FURNACE_HMI_UI_STRING_COUNT;
-    if (text_is_blank(explorer->program_editor_name)) {
-        problem = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NAME;
-    }
-    else if (count == 0U) {
-        problem = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_NO_STAGES;
-    }
-    else if (count > explorer->program_limits.max_stages) {
-        problem = FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ERROR_STAGES;
-    }
-    if (problem != FURNACE_HMI_UI_STRING_COUNT) {
-        (void)snprintf(buffer, capacity, ui_string(problem), (unsigned int)explorer->program_limits.max_stages);
-        return true;
-    }
-    editor_rule_stages_t stages;
-    editor_rule_stages(explorer, &stages);
-    size_t at = 0U;
-    problem = stage_rules_problem(explorer, stages.kinds, stages.targets, stages.rates, stages.minutes, stages.count,
-                                  true, &at);
-    if (problem == FURNACE_HMI_UI_STRING_COUNT) {
-        return false;
-    }
-    stage_rules_text(explorer, problem, at, buffer, capacity);
-    return true;
-}
-
-/* The draft's curing estimate from the planning reference, as the controller computes it. */
-static int64_t editor_estimate_seconds(const furnace_hmi_operator_screens_t *explorer)
-{
-    editor_rule_stages_t stages;
-    editor_rule_stages(explorer, &stages);
-    return curing_estimate_seconds(explorer, stages.kinds, stages.targets, stages.rates, stages.minutes, stages.count);
+    return program_check_note(explorer, true, buffer, capacity);
 }
 
 /* The program editor's draft as a program (stages only; no name or identity). */
@@ -12176,13 +12360,14 @@ static void commit_program_editor(furnace_hmi_operator_screens_t *explorer)
         }
     }
     /* The simulated controller, as the controller (PROG-11): an estimate above the advisory
-     * duration is saved only once the operator has acknowledged exactly that estimate. */
-    const int64_t estimate = editor_estimate_seconds(explorer);
-    const int32_t advisory = explorer->program_limits.recommended_curing_minutes;
+     * duration is saved only once the operator has acknowledged exactly that estimate. The estimate
+     * and the comparison are its check's (WI-A06), which the labs answer at once. */
+    const furnace_hmi_program_check_answer_t *checked = current_answer(explorer);
+    const int64_t estimate = checked != NULL ? (int64_t)checked->curing_estimate_s : 0;
     const bool acknowledged = explorer->library_request.kind == FURNACE_HMI_OPERATOR_REQUEST_PROGRAM_SAVE &&
                               (int64_t)explorer->library_request.acknowledged_duration_s == estimate;
     (void)memset(&explorer->library_request, 0, sizeof(explorer->library_request));
-    if (advisory > 0 && estimate > (int64_t)advisory * 60 && !acknowledged) {
+    if (checked != NULL && checked->exceeds_recommended && !acknowledged) {
         /* Acknowledge marks it (OPERATOR_ACTION_SAVE_ACKNOWLEDGED); closing the dialog does not. */
         explorer->library_request.acknowledged_duration_s = (uint32_t)estimate;
         open_save_acknowledgement(explorer, (uint32_t)estimate);
@@ -13840,7 +14025,8 @@ static void apply_action(
         else if (value == OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION) {
             (void)keyboard_open_number(
                 explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DURATION),
-                explorer->draft_duration_minutes, OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION,
+                explorer->draft_duration_minutes > 0 ? explorer->draft_duration_minutes : 1,
+                OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION,
                 explorer->selected_stage, 1, FURNACE_HMI_OPERATOR_PROGRAM_MAX_STAGE_MINUTES, 1, false);
         }
         break;
@@ -13931,10 +14117,9 @@ static void apply_action(
                 explorer->draft_rate_tenths_c_per_minute =
                     10 < OPERATOR_RATE_MIN(explorer) ? OPERATOR_RATE_MIN(explorer)
                     : 10 > OPERATOR_RATE_MAX(explorer) ? OPERATOR_RATE_MAX(explorer) : 10;
-                explorer->draft_duration_minutes = 1;
+                explorer->draft_duration_minutes = OPERATOR_MINUTES_UNKNOWN; /* the controller's plan */
                 explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
                 explorer->draft_cooling_rate_enabled = false;
-                update_heating_relationship(explorer);
                 explorer->staged_name_valid[explorer->selected_stage] = false;
                 store_selected_stage_draft(explorer);
                 (void)furnace_hmi_operator_screens_navigate(
@@ -13961,8 +14146,6 @@ static void apply_action(
         explorer->draft_duration_minutes = program_stage(explorer, 0U).duration_minutes;
         explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
         explorer->draft_cooling_rate_enabled = false;
-        explorer->draft_heating_duration_drives_rate = false;
-        update_heating_relationship(explorer);
         (void)furnace_hmi_operator_screens_navigate(explorer,
                                                     FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR);
         break;
@@ -14096,48 +14279,50 @@ static void apply_action(
         break;
     case OPERATOR_ACTION_DECREMENT_TARGET:
         if (explorer->draft_target_c > OPERATOR_TARGET_MIN_C(explorer)) { explorer->draft_target_c -= 1; }
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_INCREMENT_TARGET:
         if (explorer->draft_target_c < OPERATOR_TARGET_MAX_C(explorer)) { explorer->draft_target_c += 1; }
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_DECREMENT_RATE:
         if (explorer->draft_rate_tenths_c_per_minute > -OPERATOR_RATE_MAX(explorer) && explorer->draft_rate_tenths_c_per_minute != 1 &&
             !(explorer->draft_rate_tenths_c_per_minute > 0 && explorer->draft_rate_tenths_c_per_minute <= OPERATOR_RATE_MIN(explorer))) { explorer->draft_rate_tenths_c_per_minute -= 1; }
-        explorer->draft_heating_duration_drives_rate = false;
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_INCREMENT_RATE:
         if (explorer->draft_rate_tenths_c_per_minute < OPERATOR_RATE_MAX(explorer) && explorer->draft_rate_tenths_c_per_minute != -1) { explorer->draft_rate_tenths_c_per_minute += 1; }
-        explorer->draft_heating_duration_drives_rate = false;
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_DECREMENT_DURATION:
-        if (explorer->draft_duration_minutes > 1) {
-            explorer->draft_duration_minutes -= 1;
+    case OPERATOR_ACTION_INCREMENT_DURATION: {
+        /* A Hold's duration is the operator's; a Heating one, a minute from the planned one, asks
+         * the controller for its rate (WI-A06). A Heating stage not yet planned has none to step. */
+        const int32_t minutes = explorer->draft_duration_minutes;
+        const bool down = action == OPERATOR_ACTION_DECREMENT_DURATION;
+        const int32_t stepped = down ? (minutes > 1 ? minutes - 1 : 1) : (minutes < INT32_MAX ? minutes + 1 : minutes);
+        if (explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_HOLD) {
+            explorer->draft_duration_minutes = stepped;
         }
-        explorer->draft_heating_duration_drives_rate = true;
-        update_heating_relationship(explorer);
+        else if (minutes >= 1 && stepped != minutes) {
+            request_fill(explorer, stepped);
+        }
         (void)rebuild_page(explorer);
         break;
-    case OPERATOR_ACTION_INCREMENT_DURATION:
-        if (explorer->draft_duration_minutes < INT32_MAX) { explorer->draft_duration_minutes += 1; }
-        explorer->draft_heating_duration_drives_rate = true;
-        update_heating_relationship(explorer);
-        (void)rebuild_page(explorer);
-        break;
+    }
     case OPERATOR_ACTION_SET_DRAFT_HEATING:
+        if (explorer->draft_stage_kind != OPERATOR_DRAFT_STAGE_HEATING) {
+            explorer->draft_duration_minutes = OPERATOR_MINUTES_UNKNOWN; /* the controller's plan */
+        }
         explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
         if (explorer->draft_rate_tenths_c_per_minute <= 0) {
             explorer->draft_rate_tenths_c_per_minute = 10;
         }
-        explorer->draft_heating_duration_drives_rate = false;
-        update_heating_relationship(explorer);
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_SET_DRAFT_HOLD:
@@ -14146,6 +14331,10 @@ static void apply_action(
             ? reference_start_c(explorer, explorer->draft_target_c)
             : program_stage(explorer, explorer->selected_stage - 1U).target_c;
         explorer->draft_rate_tenths_c_per_minute = 0;
+        if (explorer->draft_duration_minutes < 1) {
+            explorer->draft_duration_minutes = 1; /* a Hold's duration is the operator's */
+        }
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_SET_DRAFT_COOL:
@@ -14382,6 +14571,9 @@ bool furnace_hmi_operator_screens_create(
     explorer->simulated_responses = content->simulated_responses;
     explorer->program_limits = content->program_limits;
     explorer->planning_reference = content->planning_reference;
+    explorer->program_checker = content->program_checker;
+    explorer->program_checker_context = content->program_checker_context;
+    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
     if (content->simulated_responses) {
         simulate_recording(explorer); /* WI-H13 */
         simulate_run_records(explorer);
@@ -15161,6 +15353,8 @@ bool furnace_hmi_operator_screens_set_program_limits(
         explorer->setting_outcome = FURNACE_HMI_OPERATOR_SETTING_IDLE;
     }
     explorer->planning_reference = *reference;
+    /* WI-A06: the draft's check was against the earlier limits or reference: it is checked again. */
+    explorer->check_draft_valid = false;
     /* A keypad holds the range of the limits it opened with: it closes. */
     if (explorer->keyboard_mode != 0U) {
         clear_modal(explorer);
@@ -15209,6 +15403,39 @@ bool furnace_hmi_operator_screens_set_run_records(furnace_hmi_operator_screens_t
     explorer->run_records = records;
     explorer->run_record = record;
     if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY || explorer->page == FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD) {
+        return rebuild_page_keeping_modal(explorer);
+    }
+    return true;
+}
+
+bool furnace_hmi_operator_screens_take_program_check(furnace_hmi_operator_screens_t *explorer,
+                                                     furnace_hmi_program_draft_t *draft)
+{
+    if (explorer == NULL || draft == NULL || !explorer->check_untaken) {
+        return false;
+    }
+    explorer->check_untaken = false;
+    explorer->check_current = false; /* until the host gives this draft's check */
+    *draft = explorer->check_draft;
+    return true;
+}
+
+bool furnace_hmi_operator_screens_set_program_check(furnace_hmi_operator_screens_t *explorer,
+                                                    const furnace_hmi_program_check_t *check, bool current)
+{
+    if (explorer == NULL || explorer->root == NULL || check == NULL) {
+        return false;
+    }
+    if (current == explorer->check_current && memcmp(check, &explorer->check, sizeof(*check)) == 0) {
+        return true;
+    }
+    explorer->check = *check;
+    explorer->check_current = current;
+    if (editing_draft_shown(explorer)) {
+        (void)apply_check(explorer); /* a fill changes the draft: the redraw checks it again */
+    }
+    if (editing_draft_shown(explorer) && (explorer->page == FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
+                                          explorer->page == FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR)) {
         return rebuild_page_keeping_modal(explorer);
     }
     return true;

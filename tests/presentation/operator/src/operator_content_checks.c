@@ -10,6 +10,7 @@
 #include <furnace_hmi/operator_content_checks.h>
 #include <furnace_hmi/operator_screens.h>
 #include <furnace_hmi/screen_probe.h>
+#include <furnace_hmi/simulated_program_check.h>
 #include <furnace_hmi/ui_strings.h>
 
 static furnace_hmi_operator_screens_t screens;
@@ -374,6 +375,61 @@ static bool update(void)
 {
     if (!furnace_hmi_operator_screens_update(&screens, &state)) {
         return false;
+    }
+    furnace_hmi_probe_settle();
+    return true;
+}
+
+/* WI-A06, SIMULATION ONLY: the controller's answer to a draft, as the labs' simulated controller
+ * gives it (pinned to furnace core/program by host.simulated_program_check). */
+static void simulated_check(const furnace_hmi_program_draft_t *draft,
+                            const furnace_hmi_operator_program_limits_t *limits,
+                            const furnace_hmi_operator_planning_reference_t *reference, uint32_t number,
+                            furnace_hmi_program_check_answer_t *answer)
+{
+    const furnace_hmi_sim_program_limits_t simulated = {
+        .max_stages = limits->max_stages,
+        .target_min_decicelsius = limits->target_min_c * 10,
+        .target_max_decicelsius = limits->target_max_c * 10,
+        .rate_min_decicelsius_per_min = limits->rate_min_tenths,
+        .rate_max_decicelsius_per_min = limits->rate_max_tenths,
+        .curing_max_minutes = limits->curing_max_minutes > 0 ? (uint32_t)limits->curing_max_minutes : 0U,
+        .recommended_curing_minutes =
+            limits->recommended_curing_minutes > 0 ? (uint32_t)limits->recommended_curing_minutes : 0U,
+    };
+
+    furnace_hmi_simulator_check_program(draft, &simulated, reference->decicelsius, number, answer);
+}
+
+/* The labs' checker: answered at once. */
+static void lab_checker(void *context, const furnace_hmi_program_draft_t *draft,
+                        const furnace_hmi_operator_program_limits_t *limits,
+                        const furnace_hmi_operator_planning_reference_t *reference, uint32_t number,
+                        furnace_hmi_program_check_answer_t *answer)
+{
+    (void)context;
+    simulated_check(draft, limits, reference, number, answer);
+}
+
+static uint32_t checks_asked;
+
+/* The host's part with a controller (WI-A06): every draft the editors hand over is checked and the
+ * answer given back as the newest draft's, until the editors have nothing more to check. */
+static bool answer_checks(void)
+{
+    furnace_hmi_program_draft_t draft;
+
+    while (furnace_hmi_operator_screens_take_program_check(&screens, &draft)) {
+        furnace_hmi_program_check_t check;
+
+        (void)memset(&check, 0, sizeof(check));
+        check.asked = ++checks_asked;
+        check.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+        check.answer_known = true;
+        simulated_check(&draft, &screens.program_limits, &screens.planning_reference, check.asked, &check.answer);
+        if (!furnace_hmi_operator_screens_set_program_check(&screens, &check, true)) {
+            return false;
+        }
     }
     furnace_hmi_probe_settle();
     return true;
@@ -2006,7 +2062,7 @@ static bool open_editor_on(const char *name)
     }
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, name));
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_EDIT_PROGRAM)));
-    return screens.program_editor_active;
+    return screens.program_editor_active && answer_checks();
 }
 
 static void three_programs(void)
@@ -3204,6 +3260,216 @@ static int unusual_limits_checks(const char **failure)
     return 0;
 }
 
+/* The check's state as the host gives it, of the newest draft. */
+static bool give_check(uint8_t check_state, bool current)
+{
+    static furnace_hmi_program_check_t check;
+
+    check.asked = checks_asked;
+    check.state = check_state;
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &check, current)) {
+        return false;
+    }
+    furnace_hmi_probe_settle();
+    return true;
+}
+
+static bool page_has(const char *text)
+{
+    return furnace_hmi_probe_tree_contains(screens.root, text);
+}
+
+/* Type `typed` into the stage dialog's field now showing exactly `shown`. */
+static bool stage_field_entry(const char *shown, const char *typed)
+{
+    lv_obj_t *label = furnace_hmi_probe_label_with_text(screens.stage_dialog, shown);
+
+    if (label == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(lv_obj_get_parent(label));
+    if (screens.modal == NULL || screens.keyboard_apply == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR));
+    for (const char *digit = typed; *digit != '\0'; ++digit) {
+        const char key[2] = {*digit, '\0'};
+        furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, key));
+    }
+    furnace_hmi_probe_click(screens.keyboard_apply);
+    furnace_hmi_probe_settle();
+    return true;
+}
+
+static bool save_offered(void)
+{
+    return furnace_hmi_probe_enabled(furnace_hmi_probe_button_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SAVE_PROGRAM)));
+}
+
+/*
+ * WI-A06 (owner 2026-12-02): the editors' errors, estimate and Heating durations are the
+ * controller's check of the draft; while it is pending, unanswered or refused the editor says so
+ * and stays usable; a typed Heating duration asks for the rate, and the closer of the two nearest
+ * rates is applied with a note. One Heating stage to 120 C at 1.0 C/min from the planning
+ * reference 23.0 C: 5820 s, "1 h 37 min". For 60 min the controller offers 1.7 C/min (3424 s)
+ * and 1.6 C/min (3638 s, 61 min); 1.6 is closer.
+ */
+static int program_check_checks(const char **failure)
+{
+    static const int32_t one[] = {120};
+    furnace_hmi_program_draft_t draft;
+    static furnace_hmi_program_check_t answered;
+    char estimate[32];
+    char text[128];
+
+    (void)memset(&library, 0, sizeof(library));
+    program_of_targets(0U, 50U, "Check one", one, 1U, 0);
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        !furnace_hmi_operator_screens_set_program_limits(&screens, &fixture_limits, &fixture_reference)) {
+        return failed(failure, "The library or the limits could not be given.", 1060);
+    }
+    furnace_hmi_probe_settle();
+    screens.program_editor_active = false;
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1061);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Check one"));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_EDIT_PROGRAM)));
+    if (!screens.program_editor_active || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING) || !save_offered()) {
+        return failed(failure, "An editor waiting for the check does not say so, or refuses Save.", 1062);
+    }
+    if (!furnace_hmi_operator_screens_take_program_check(&screens, &draft) || draft.stage_count != 1U ||
+        draft.stages[0].kind != FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING || draft.stages[0].target_decicelsius != 1200 ||
+        draft.stages[0].rate_decicelsius_per_min != 10 || draft.stages[0].duration_minutes != 0U ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL || strcmp(draft.name, "Check one") != 0 ||
+        furnace_hmi_operator_screens_take_program_check(&screens, &draft)) {
+        return failed(failure, "The editor does not hand its draft over once, in the controller's form.", 1063);
+    }
+    ++checks_asked;
+    if (!give_check((uint8_t)FURNACE_HMI_PROGRAM_CHECK_PENDING, true) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING)) {
+        return failed(failure, "A pending check is not said to be pending.", 1064);
+    }
+    if (!give_check((uint8_t)FURNACE_HMI_PROGRAM_CHECK_UNANSWERED, true) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_UNANSWERED) || !save_offered()) {
+        return failed(failure, "A controller not answering is not said, or it stops the editor.", 1065);
+    }
+    if (!give_check((uint8_t)FURNACE_HMI_PROGRAM_CHECK_REFUSED, true) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECK_REFUSED)) {
+        return failed(failure, "A refused check is not said.", 1066);
+    }
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    (void)snprintf(estimate, sizeof(estimate), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_HOURS_MINUTES_LONG_FORMAT), 1, 37);
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_FORMAT), estimate);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !page_has(text)) {
+        return failed(failure, "The controller's estimate is not shown.", 1067);
+    }
+    /* The same answer for a draft the host has not handed over is an older draft's. */
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, false) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING) || page_has(text)) {
+        return failed(failure, "An older draft's answer is shown as the current one.", 1068);
+    }
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true)) {
+        return failed(failure, "The answer could not be given again.", 1069);
+    }
+
+    /* The stage dialog: the duration is the controller's plan; a typed one asks for the rate. */
+    screens.selected_stage = 0U;
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR) || !answer_checks() ||
+        furnace_hmi_probe_button_with_text(screens.stage_dialog, "97") == NULL) {
+        return failed(failure, "The stage dialog does not show the controller's planned duration.", 1070);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.stage_dialog, "97"));
+    if (screens.modal == NULL || screens.keyboard_apply == NULL) {
+        return failed(failure, "The duration keypad does not open.", 1076);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, "6"));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, "0"));
+    furnace_hmi_probe_click(screens.keyboard_apply);
+    furnace_hmi_probe_settle();
+    if (!furnace_hmi_operator_screens_take_program_check(&screens, &draft) || draft.fill_stage != 0U ||
+        draft.fill_minutes != 60U || draft.stages[0].rate_decicelsius_per_min != 10) {
+        return failed(failure, "A typed Heating duration does not ask the controller for its rate.", 1071);
+    }
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = ++checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    if (answered.answer.fill_result != (uint8_t)FURNACE_HMI_PROGRAM_FILL_NEAREST ||
+        !furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) ||
+        !furnace_hmi_operator_screens_take_program_check(&screens, &draft) ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL || draft.stages[0].rate_decicelsius_per_min != 16) {
+        return failed(failure, "The closer of the two nearest rates is not applied and checked.", 1072);
+    }
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = ++checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NEAREST_FORMAT),
+                   60L, "1.6", 61L);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !page_has(text) ||
+        furnace_hmi_probe_button_with_text(screens.stage_dialog, "61") == NULL ||
+        furnace_hmi_probe_button_with_text(screens.stage_dialog, "1.6") == NULL) {
+        return failed(failure, "The applied rate, its duration and the note are not shown.", 1073);
+    }
+    /* Equally close (HMI-A06-FILL-TIE, recommended): 27 C from 23.0 C in 9 min is 0.5 C/min
+     * (8 min) or 0.4 C/min (10 min); the slower is applied. */
+    if (!stage_field_entry("120", "27") || !answer_checks() || !stage_field_entry("3", "9") || !answer_checks()) {
+        return failed(failure, "The target or the duration could not be typed.", 1077);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NEAREST_FORMAT),
+                   9L, "0.4", 10L);
+    if (!page_has(text) || furnace_hmi_probe_label_with_text(screens.stage_dialog, "0.4") == NULL ||
+        furnace_hmi_probe_label_with_text(screens.stage_dialog, "10") == NULL) {
+        return failed(failure, "Of two equally close rates the slower is not applied.", 1078);
+    }
+    /* A fill still unanswered goes when the operator then sets the rate (review D1): the rate the
+     * operator chose is the one checked, never overwritten by the later answer. */
+    if (!stage_field_entry("10", "20") || !furnace_hmi_operator_screens_take_program_check(&screens, &draft) ||
+        draft.fill_stage != 0U || !stage_field_entry("0.4", "1") ||
+        !furnace_hmi_operator_screens_take_program_check(&screens, &draft) ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL || draft.stages[0].rate_decicelsius_per_min != 10) {
+        return failed(failure, "A rate set after a typed duration is overwritten by the fill.", 1079);
+    }
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = ++checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !answer_checks() ||
+        furnace_hmi_probe_label_with_text(screens.stage_dialog, "1") == NULL) {
+        return failed(failure, "The operator's rate is not kept.", 1080);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
+    furnace_hmi_probe_settle();
+    (void)answer_checks();
+
+    /* The labs answer at once: nothing waits. */
+    screens.program_checker = lab_checker;
+    screens.program_editor_active = false;
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ESTIMATE_FORMAT), estimate);
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1074);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Check one"));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_EDIT_PROGRAM)));
+    if (page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING) || !page_has(text) ||
+        furnace_hmi_operator_screens_take_program_check(&screens, &draft)) {
+        return failed(failure, "The labs' editor waits for its check.", 1075);
+    }
+    screens.program_checker = NULL;
+    return 0;
+}
+
 static int limits_checks(const char **failure)
 {
     static const int32_t one[] = {120};
@@ -3343,7 +3609,8 @@ static int limits_checks(const char **failure)
     if (screens.modal != NULL || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_REFERENCE_DURING_RUN)) {
         return failed(failure, "The reference is offered for change during execution.", 1016);
     }
-    return unusual_limits_checks(failure);
+    const int unusual = unusual_limits_checks(failure);
+    return unusual != 0 ? unusual : program_check_checks(failure);
 }
 
 /* 2026-11-23T12:00:59.999Z, a Monday: the controller's time in the clock check. */
