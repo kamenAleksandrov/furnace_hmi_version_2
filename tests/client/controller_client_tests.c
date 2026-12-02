@@ -87,6 +87,25 @@ typedef struct {
     uint8_t busy_pages;
     /* The scripted controller serves this many entries before from_sequence again. */
     uint8_t overlap;
+    /* WI-H13: DIAG_CONFIG_REQUEST and the run-record reads, which the client sends by itself. */
+    size_t config_sent;
+    uint32_t last_config_id;
+    size_t runs_sent;
+    size_t runs_served;
+    uint16_t last_run_type;
+    struct furnace_wire_run_record_request last_run_record;
+    struct furnace_wire_run_stages_request last_run_stages;
+    struct furnace_wire_run_trace_request last_run_trace;
+    /* The scripted run records, newest first; run_result other than OK answers every read so. */
+    struct {
+        uint32_t sequence;
+        uint8_t stage_count;
+        uint32_t interval_ms;
+        uint16_t count;
+    } recs[10];
+    uint8_t rec_count;
+    uint8_t run_result;
+    uint8_t busy_runs;
 } fixture_t;
 
 static fixture_t fx;
@@ -167,6 +186,25 @@ static void drain_client(void)
             case FURNACE_WIRE_MSG_EVENT_HISTORY_REQUEST:
                 fx.last_history = fx.in.u.event_history_request;
                 fx.history_sent++;
+                break;
+            case FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST:
+                fx.last_config_id = fx.in.u.diag_config_request.envelope.request_id;
+                fx.config_sent++;
+                break;
+            case FURNACE_WIRE_MSG_RUN_RECORD_REQUEST:
+                fx.last_run_record = fx.in.u.run_record_request;
+                fx.last_run_type = frame.msg_type;
+                fx.runs_sent++;
+                break;
+            case FURNACE_WIRE_MSG_RUN_STAGES_REQUEST:
+                fx.last_run_stages = fx.in.u.run_stages_request;
+                fx.last_run_type = frame.msg_type;
+                fx.runs_sent++;
+                break;
+            case FURNACE_WIRE_MSG_RUN_TRACE_REQUEST:
+                fx.last_run_trace = fx.in.u.run_trace_request;
+                fx.last_run_type = frame.msg_type;
+                fx.runs_sent++;
                 break;
             default:
                 if (!fx.commands_allowed) {
@@ -1231,6 +1269,8 @@ static const struct furnace_wire_envelope *last_envelope(void)
         return &m->u.clock_set.envelope;
     case FURNACE_WIRE_MSG_CONTROLLER_RESTART:
         return &m->u.controller_restart.envelope;
+    case FURNACE_WIRE_MSG_RECORDING_CHANGE:
+        return &m->u.recording_change.envelope;
     default:
         return NULL;
     }
@@ -3382,9 +3422,634 @@ static void history_read_refused(void)
     end();
 }
 
+/* ---- recording settings (WI-H13; interface "Recording configuration") ------------------------ */
+
+#define RUN_OK 0U
+#define RUN_NOT_FOUND 1U
+#define RUN_UNAVAILABLE 2U
+#define RUN_BUSY 3U
+#define RUN_READ_FAILED 4U
+
+static const furnace_hmi_controller_recording_t *recording(void)
+{
+    return furnace_hmi_controller_client_recording(&fx.client);
+}
+
+/* DIAG_CONFIG as the controller sends it: TRACE then HEALTH, TRACE operator-adjustable. */
+static void send_diag_config(uint32_t request_id, uint32_t trace_ms, uint32_t health_ms)
+{
+    struct furnace_wire_diag_config *d = &fx.out.u.diag_config;
+
+    start_out(FURNACE_WIRE_MSG_DIAG_CONFIG);
+    d->request_id = request_id;
+    d->streams_count = 2U;
+    d->streams[0].stream = FURNACE_HMI_RECORDING_STREAM_TRACE;
+    d->streams[0].enabled = true;
+    d->streams[0].operator_adjustable = true;
+    d->streams[0].interval_ms = trace_ms;
+    d->streams[0].min_ms = 1000U;
+    d->streams[0].max_ms = 600000U;
+    d->streams[1].stream = FURNACE_HMI_RECORDING_STREAM_HEALTH;
+    d->streams[1].enabled = false;
+    d->streams[1].operator_adjustable = false;
+    d->streams[1].interval_ms = health_ms;
+    d->streams[1].min_ms = 10000U;
+    d->streams[1].max_ms = 3600000U;
+    send_out();
+    advance(10U);
+}
+
+static void send_recording_result(uint32_t request_id, uint8_t stream, uint8_t result, bool enabled,
+                                  uint32_t interval_ms)
+{
+    struct furnace_wire_recording_result *r = &fx.out.u.recording_result;
+
+    start_out(FURNACE_WIRE_MSG_RECORDING_RESULT);
+    r->request_id = request_id;
+    r->stream = stream;
+    r->result = result;
+    r->enabled = enabled;
+    r->interval_ms = interval_ms;
+    send_out();
+    advance(10U);
+}
+
+static furnace_hmi_command_t recording_command(uint8_t stream, bool enabled, uint32_t interval_ms)
+{
+    const furnace_hmi_command_t c = {.kind = FURNACE_HMI_COMMAND_RECORDING_CHANGE,
+                                     .recording_stream = stream,
+                                     .recording_enabled = enabled,
+                                     .recording_interval_ms = interval_ms};
+
+    return c;
+}
+
+static void recording_read_on_request(void)
+{
+    const furnace_hmi_controller_recording_t *r = recording();
+    uint32_t generation;
+
+    begin_diagnostics("recording settings read on request");
+    keep_current(400U);
+    EXPECT(fx.config_sent == 0U && !r->valid, "nothing asked by itself");
+    EXPECT(furnace_hmi_controller_client_read_diag_config(&fx.client), "a read starts");
+    advance(10U);
+    EXPECT(fx.config_sent == 1U && r->reading, "DIAG_CONFIG_REQUEST sent");
+    generation = furnace_hmi_controller_client_diagnostics_generation(&fx.client);
+    send_diag_config(fx.last_config_id + 1U, 30000U, 60000U);
+    EXPECT(!r->valid, "an answer to another request ignored");
+    send_diag_config(fx.last_config_id, 30000U, 60000U);
+    EXPECT(r->valid && !r->reading && r->count == 2U, "read");
+    EXPECT(furnace_hmi_controller_client_diagnostics_generation(&fx.client) != generation,
+           "generation changed");
+    EXPECT(r->streams[0].stream == FURNACE_HMI_RECORDING_STREAM_TRACE && r->streams[0].enabled &&
+               r->streams[0].operator_adjustable && r->streams[0].interval_ms == 30000U &&
+               r->streams[0].min_ms == 1000U && r->streams[0].max_ms == 600000U,
+           "trace as received");
+    EXPECT(r->streams[1].stream == FURNACE_HMI_RECORDING_STREAM_HEALTH && !r->streams[1].enabled &&
+               !r->streams[1].operator_adjustable && r->streams[1].interval_ms == 60000U,
+           "health as received, engineering-only kept");
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    keep_current(FURNACE_HMI_CLIENT_SYNC_TIMEOUT_MS + 200U);
+    EXPECT(fx.config_sent == 3U && r->retries == 1U && r->valid, "an unanswered read asked again");
+    send_hello_ack(HELLO_OK, SESSION_B);
+    advance(10U);
+    EXPECT(!r->valid, "a new controller session discards it");
+    end();
+}
+
+static void recording_change_applied_and_refused(void)
+{
+    const furnace_hmi_controller_recording_t *r = recording();
+    const furnace_hmi_command_outcome_t *c = &obs()->command;
+    furnace_hmi_command_t command = recording_command(FURNACE_HMI_RECORDING_STREAM_TRACE, true, 60000U);
+
+    begin_commands("recording change");
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    send_diag_config(fx.last_config_id, 30000U, 60000U);
+    (void)submit_command(&command, 1U);
+    EXPECT(fx.last_command_type == FURNACE_WIRE_MSG_RECORDING_CHANGE &&
+               fx.last_command.u.recording_change.stream == FURNACE_HMI_RECORDING_STREAM_TRACE &&
+               fx.last_command.u.recording_change.enabled &&
+               fx.last_command.u.recording_change.interval_ms == 60000U,
+           "RECORDING_CHANGE sent with the stream, enable and interval");
+    EXPECT(c->state == FURNACE_HMI_COMMAND_PENDING, "pending");
+    send_recording_result(last_request_id(), FURNACE_HMI_RECORDING_STREAM_HEALTH,
+                          FURNACE_HMI_RECORDING_RESULT_APPLIED, true, 60000U);
+    EXPECT(c->state == FURNACE_HMI_COMMAND_PENDING, "a result naming another stream ignored");
+    send_recording_result(last_request_id(), FURNACE_HMI_RECORDING_STREAM_TRACE,
+                          FURNACE_HMI_RECORDING_RESULT_APPLIED, true, 60000U);
+    EXPECT(c->state == FURNACE_HMI_COMMAND_ACCEPTED && c->recording_stream == 1U &&
+               c->recording_enabled && c->recording_interval_ms == 60000U,
+           "APPLIED is accepted with the settings in effect");
+    EXPECT(r->streams[0].interval_ms == 60000U && r->streams[0].min_ms == 1000U,
+           "the stream shows the result at once, bounds kept");
+    command = recording_command(FURNACE_HMI_RECORDING_STREAM_HEALTH, true, 60000U);
+    (void)submit_command(&command, 2U);
+    send_recording_result(last_request_id(), FURNACE_HMI_RECORDING_STREAM_HEALTH,
+                          FURNACE_HMI_RECORDING_RESULT_ENGINEERING_ONLY, false, 60000U);
+    EXPECT(c->state == FURNACE_HMI_COMMAND_REJECTED &&
+               c->reason == FURNACE_HMI_RECORDING_RESULT_ENGINEERING_ONLY && !c->recording_enabled,
+           "ENGINEERING_ONLY is rejected with the settings in effect");
+    EXPECT(!r->streams[1].enabled, "the refused stream unchanged");
+    end();
+}
+
+/*
+ * DIAG_CONFIG is built from the published status (one period old at most): an answer to a read
+ * sent before, or within two status intervals after, a stream's result keeps the result.
+ */
+static void recording_result_held_over_an_older_read(void)
+{
+    const furnace_hmi_controller_recording_t *r = recording();
+    const furnace_hmi_command_t command =
+        recording_command(FURNACE_HMI_RECORDING_STREAM_TRACE, true, 60000U);
+    uint32_t early;
+
+    begin_commands("recording result held over an older read");
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    send_diag_config(fx.last_config_id, 30000U, 60000U);
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    early = fx.last_config_id;
+    (void)submit_command(&command, 1U);
+    send_recording_result(last_request_id(), FURNACE_HMI_RECORDING_STREAM_TRACE,
+                          FURNACE_HMI_RECORDING_RESULT_APPLIED, true, 60000U);
+    send_diag_config(early, 30000U, 90000U);
+    EXPECT(r->streams[0].interval_ms == 60000U && r->streams[1].interval_ms == 90000U,
+           "a read sent before the result keeps it; the other stream is taken");
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    send_diag_config(fx.last_config_id, 30000U, 90000U);
+    EXPECT(r->streams[0].interval_ms == 60000U, "a read sent just after it keeps it too");
+    keep_current(800U);
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    advance(10U);
+    send_diag_config(fx.last_config_id, 45000U, 90000U);
+    EXPECT(r->streams[0].interval_ms == 45000U, "a later read is taken (another client changed it)");
+    end();
+}
+
+static void unresolved_recording_change_reads_again(void)
+{
+    const furnace_hmi_command_t command =
+        recording_command(FURNACE_HMI_RECORDING_STREAM_TRACE, false, 30000U);
+
+    begin_commands("unresolved recording change reads the settings again");
+    (void)submit_command(&command, 1U);
+    keep_current(FURNACE_HMI_CLIENT_COMMAND_ATTEMPTS * FURNACE_HMI_CLIENT_COMMAND_RETRY_MS + 400U);
+    EXPECT(obs()->command.state == FURNACE_HMI_COMMAND_UNRESOLVED, "unresolved");
+    EXPECT(fx.config_sent == 1U, "the settings in effect are read again");
+    end();
+}
+
+/* ---- run records (WI-H13; interface "Run records") ----------------------------------------- */
+
+static const furnace_hmi_controller_run_records_t *run_records(void)
+{
+    return furnace_hmi_controller_client_run_records(&fx.client);
+}
+
+static const furnace_hmi_controller_run_record_t *run_record(void)
+{
+    return furnace_hmi_controller_client_run_record(&fx.client);
+}
+
+/* n records, newest first, sequences newest..newest-n+1. */
+static void script_records(uint8_t n, uint32_t newest, uint8_t stages, uint32_t interval_ms,
+                           uint16_t count)
+{
+    fx.rec_count = n;
+    fx.run_result = RUN_OK;
+    for (uint8_t i = 0U; i < n; i++) {
+        fx.recs[i].sequence = newest - i;
+        fx.recs[i].stage_count = stages;
+        fx.recs[i].interval_ms = interval_ms;
+        fx.recs[i].count = count;
+    }
+}
+
+static int find_record(uint32_t sequence)
+{
+    if (fx.rec_count == 0U) {
+        return -1;
+    }
+    if (sequence == 0U) {
+        return 0;
+    }
+    for (uint8_t i = 0U; i < fx.rec_count; i++) {
+        if (fx.recs[i].sequence == sequence) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void answer_run_record(uint8_t result)
+{
+    struct furnace_wire_run_record *r = &fx.out.u.run_record;
+    const uint8_t index = fx.last_run_record.index;
+
+    start_out(FURNACE_WIRE_MSG_RUN_RECORD);
+    r->request_id = fx.last_run_record.envelope.request_id;
+    r->records = fx.rec_count;
+    if (result == RUN_OK && index >= fx.rec_count) {
+        result = RUN_NOT_FOUND;
+    }
+    r->result = result;
+    if (result != RUN_OK) {
+        return;
+    }
+    r->sequence = fx.recs[index].sequence;
+    r->state = FURNACE_HMI_RUN_RECORD_CLOSED;
+    r->run_id = 100U + r->sequence;
+    r->session_kind = 1U;
+    r->program_id = 7U;
+    r->program_revision = 3U;
+    r->program_name[0] = 'P';
+    r->program_name[1] = (char)('0' + (r->sequence % 10U));
+    r->stage_count = fx.recs[index].stage_count;
+    r->stage_index = (uint8_t)(r->stage_count - 1U);
+    r->start_temperature = 250;
+    r->start_wall_known = true;
+    r->start_wall_ms = 1767225600000LL + (int64_t)r->sequence * 3600000LL;
+    r->run_elapsed_ms = 7200000U;
+    r->outcome = 1U;
+    r->trace_interval_ms = fx.recs[index].interval_ms;
+    r->trace_count = fx.recs[index].count;
+}
+
+static void answer_run_stages(uint8_t result)
+{
+    struct furnace_wire_run_stages *r = &fx.out.u.run_stages;
+    int at;
+
+    start_out(FURNACE_WIRE_MSG_RUN_STAGES);
+    r->request_id = fx.last_run_stages.envelope.request_id;
+    r->sequence = fx.last_run_stages.sequence;
+    r->first_stage = fx.last_run_stages.first_stage;
+    at = find_record(r->sequence);
+    if (result == RUN_OK && at < 0) {
+        result = RUN_NOT_FOUND;
+    }
+    r->result = result;
+    if (result != RUN_OK) {
+        return;
+    }
+    r->stage_count = fx.recs[at].stage_count;
+    for (uint8_t s = r->first_stage; s < r->stage_count && r->stages_count < 12U; s++) {
+        struct furnace_wire_run_stage *g = &r->stages[r->stages_count++];
+
+        g->result = 1U;
+        g->kind = (uint8_t)(1U + (s % 2U));
+        g->entered_ms = (uint32_t)s * 1000U;
+        g->target = 1000 + (int32_t)s * 10;
+        g->max_deviation = (int32_t)s;
+    }
+}
+
+static void answer_run_trace(uint8_t result)
+{
+    struct furnace_wire_run_trace *r = &fx.out.u.run_trace;
+    int at;
+
+    start_out(FURNACE_WIRE_MSG_RUN_TRACE);
+    r->request_id = fx.last_run_trace.envelope.request_id;
+    r->sequence = fx.last_run_trace.sequence;
+    r->first_point = fx.last_run_trace.first_point;
+    at = find_record(r->sequence);
+    if (result == RUN_OK && at < 0) {
+        result = RUN_NOT_FOUND;
+    }
+    r->result = result;
+    if (result != RUN_OK) {
+        return;
+    }
+    r->interval_ms = fx.recs[at].interval_ms;
+    r->count = fx.recs[at].count;
+    for (uint16_t i = r->first_point; i < r->count && r->points_count < 128U; i++) {
+        struct furnace_wire_trace_point *t = &r->points[r->points_count++];
+
+        t->low = (i == 3U) ? INT16_MIN : (int16_t)i;
+        t->high = (int16_t)(i + 5U);
+        t->setpoint = (int16_t)(i + 2U);
+    }
+}
+
+/* Answer the run-record read the client sent last, as the controller does. */
+static void answer_run(void)
+{
+    uint8_t result = fx.run_result;
+
+    if (fx.busy_runs > 0U) {
+        fx.busy_runs--;
+        result = RUN_BUSY;
+    }
+    if (fx.last_run_type == FURNACE_WIRE_MSG_RUN_RECORD_REQUEST) {
+        answer_run_record(result);
+    } else if (fx.last_run_type == FURNACE_WIRE_MSG_RUN_STAGES_REQUEST) {
+        answer_run_stages(result);
+    } else if (fx.last_run_type == FURNACE_WIRE_MSG_RUN_TRACE_REQUEST) {
+        answer_run_trace(result);
+    } else {
+        return;
+    }
+    send_out();
+    advance(10U);
+}
+
+/* Answer every run-record read until the client asks no more. */
+static void serve_runs(void)
+{
+    for (int guard = 0; guard < 100 && fx.runs_served < fx.runs_sent; guard++) {
+        fx.runs_served = fx.runs_sent;
+        answer_run();
+    }
+}
+
+static void run_records_listed(void)
+{
+    const furnace_hmi_controller_run_records_t *l = run_records();
+    uint32_t generation;
+
+    begin_diagnostics("run records listed");
+    script_records(3U, 12U, 4U, 30000U, 10U);
+    keep_current(400U);
+    EXPECT(fx.runs_sent == 0U && l->state == FURNACE_HMI_RUN_READ_NONE, "nothing asked by itself");
+    generation = furnace_hmi_controller_client_run_records_generation(&fx.client);
+    EXPECT(furnace_hmi_controller_client_read_run_records(&fx.client), "a read starts");
+    advance(10U);
+    EXPECT(fx.runs_sent == 1U && fx.last_run_type == FURNACE_WIRE_MSG_RUN_RECORD_REQUEST &&
+               fx.last_run_record.index == 0U && l->reading,
+           "the newest asked first");
+    serve_runs();
+    EXPECT(fx.runs_sent == 3U, "one request per stored record");
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_DONE && !l->reading && l->stored == 3U && l->count == 3U,
+           "listed");
+    EXPECT(l->summaries[0].sequence == 12U && l->summaries[2].sequence == 10U, "newest first");
+    EXPECT(l->summaries[0].run_id == 112U && l->summaries[0].stage_count == 4U &&
+               l->summaries[0].trace_interval_ms == 30000U && l->summaries[0].trace_count == 10U &&
+               strcmp(l->summaries[0].program_name, "P2") == 0 && l->summaries[0].start_wall_known,
+           "summary as received");
+    EXPECT(furnace_hmi_controller_client_run_records_generation(&fx.client) != generation,
+           "generation changed");
+    end();
+}
+
+static void run_records_unavailable_and_empty(void)
+{
+    const furnace_hmi_controller_run_records_t *l = run_records();
+
+    begin_diagnostics("run records unavailable or none");
+    script_records(0U, 0U, 0U, 0U, 0U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_DONE && l->count == 0U && fx.runs_sent == 1U,
+           "none stored: an empty listing");
+    fx.run_result = RUN_UNAVAILABLE;
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_UNAVAILABLE && l->count == 0U, "unavailable");
+    fx.run_result = RUN_READ_FAILED;
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_FAILED, "READ_FAILED fails the listing");
+    end();
+}
+
+/* A session that starts during the listing shifts the indexes: the listing is read again. */
+static void run_records_listing_shifted(void)
+{
+    const furnace_hmi_controller_run_records_t *l = run_records();
+
+    begin_diagnostics("run records listing shifted by a new record");
+    script_records(4U, 20U, 2U, 30000U, 4U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    fx.runs_served = fx.runs_sent;
+    answer_run(); /* index 0: 20 */
+    script_records(4U, 21U, 2U, 30000U, 4U); /* a new record; the oldest goes */
+    serve_runs();
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_DONE && l->count == 4U && l->retries >= 1U,
+           "read again from the newest");
+    EXPECT(l->summaries[0].sequence == 21U && l->summaries[3].sequence == 18U, "consistent");
+    end();
+}
+
+static void run_record_opened(void)
+{
+    const furnace_hmi_controller_run_record_t *r = run_record();
+
+    begin_diagnostics("run record opened");
+    script_records(2U, 5U, 14U, 30000U, 200U);
+    EXPECT(!furnace_hmi_controller_client_open_run_record(&fx.client, 5U), "not listed: not opened");
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    EXPECT(furnace_hmi_controller_client_open_run_record(&fx.client, 4U), "a listed record opens");
+    advance(10U);
+    EXPECT(fx.last_run_type == FURNACE_WIRE_MSG_RUN_STAGES_REQUEST &&
+               fx.last_run_stages.sequence == 4U && fx.last_run_stages.first_stage == 0U &&
+               r->reading,
+           "its stages asked for by sequence");
+    fx.runs_served = fx.runs_sent;
+    answer_run();
+    EXPECT(fx.last_run_type == FURNACE_WIRE_MSG_RUN_STAGES_REQUEST &&
+               fx.last_run_stages.first_stage == 12U,
+           "then the second page of stages");
+    fx.runs_served = fx.runs_sent;
+    answer_run();
+    EXPECT(fx.last_run_type == FURNACE_WIRE_MSG_RUN_TRACE_REQUEST &&
+               fx.last_run_trace.sequence == 4U && fx.last_run_trace.first_point == 0U,
+           "then the trace");
+    serve_runs();
+    EXPECT(r->state == FURNACE_HMI_RUN_READ_DONE && !r->reading, "read");
+    EXPECT(r->summary.sequence == 4U && r->summary.run_id == 104U, "the listed summary");
+    EXPECT(r->stage_count == 14U && r->stages[13].target == 1130 && r->stages[13].kind == 2U &&
+               r->stages[12].entered_ms == 12000U && r->stages[0].max_deviation == 0,
+           "every stage");
+    EXPECT(r->trace_interval_ms == 30000U && r->trace_count == 200U && r->trace[199].high == 204 &&
+               r->trace[3].low == FURNACE_HMI_TRACE_NO_VALUE && r->trace[130].setpoint == 132,
+           "every trace point, no value kept");
+    end();
+}
+
+/* A trace that merged its points between pages is read again. */
+static void run_trace_changed_between_pages(void)
+{
+    const furnace_hmi_controller_run_record_t *r = run_record();
+    size_t trace_starts = 0U;
+
+    begin_diagnostics("run trace changed between pages");
+    script_records(1U, 9U, 1U, 30000U, 256U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    (void)furnace_hmi_controller_client_open_run_record(&fx.client, 9U);
+    advance(10U);
+    fx.runs_served = fx.runs_sent;
+    answer_run(); /* stages */
+    fx.runs_served = fx.runs_sent;
+    answer_run(); /* trace 0..127 */
+    fx.recs[0].interval_ms = 60000U; /* merged pairs: fewer points at twice the interval */
+    fx.recs[0].count = 130U;
+    for (int guard = 0; guard < 20 && fx.runs_served < fx.runs_sent; guard++) {
+        fx.runs_served = fx.runs_sent;
+        trace_starts += (fx.last_run_type == FURNACE_WIRE_MSG_RUN_TRACE_REQUEST &&
+                         fx.last_run_trace.first_point == 0U)
+                            ? 1U
+                            : 0U;
+        answer_run();
+    }
+    EXPECT(trace_starts == 1U, "the trace asked again from its start");
+    EXPECT(r->state == FURNACE_HMI_RUN_READ_DONE && r->trace_interval_ms == 60000U &&
+               r->trace_count == 130U && r->trace[129].high == 134,
+           "one consistent trace");
+    end();
+}
+
+static void run_record_busy_lost_and_given_up(void)
+{
+    const furnace_hmi_controller_run_records_t *l = run_records();
+
+    begin_diagnostics("run records: busy, lost and given up");
+    script_records(1U, 3U, 1U, 30000U, 1U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    fx.busy_runs = 1U;
+    fx.runs_served = fx.runs_sent;
+    answer_run();
+    advance(FURNACE_HMI_CLIENT_HISTORY_BUSY_MS - 100U);
+    EXPECT(fx.runs_sent == 1U, "BUSY: not asked again at once");
+    advance(200U);
+    EXPECT(fx.runs_sent == 2U && l->retries == 1U, "asked again after the BUSY wait");
+    serve_runs();
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_DONE && l->count == 1U, "read after all");
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    keep_current(FURNACE_HMI_CLIENT_HISTORY_ATTEMPTS * (FURNACE_HMI_CLIENT_HISTORY_TIMEOUT_MS + 200U));
+    EXPECT(fx.runs_sent == 2U + FURNACE_HMI_CLIENT_HISTORY_ATTEMPTS,
+           "asked again a bounded number of times");
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_FAILED && !l->reading, "given up as failed");
+    end();
+}
+
+static void run_records_follow_the_link(void)
+{
+    const furnace_hmi_controller_run_records_t *l = run_records();
+    const furnace_hmi_controller_run_record_t *r = run_record();
+
+    begin_diagnostics("run records follow the link");
+    script_records(2U, 8U, 2U, 30000U, 3U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    (void)furnace_hmi_controller_client_open_run_record(&fx.client, 8U);
+    advance(10U);
+    serve_runs();
+    EXPECT(r->state == FURNACE_HMI_RUN_READ_DONE, "opened");
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    advance(3200U);
+    EXPECT(obs()->link == FURNACE_HMI_LINK_SILENT, "silent");
+    EXPECT(!l->reading && l->interrupted && l->count == 2U,
+           "a read stopped by the link keeps the listing");
+    send_hello_ack(HELLO_OK, SESSION_B);
+    advance(10U);
+    EXPECT(l->state == FURNACE_HMI_RUN_READ_NONE && l->count == 0U &&
+               r->state == FURNACE_HMI_RUN_READ_NONE,
+           "a new controller session discards them");
+    end();
+}
+
+static void run_record_not_found(void)
+{
+    const furnace_hmi_controller_run_record_t *r = run_record();
+
+    begin_diagnostics("run record no longer stored");
+    script_records(2U, 6U, 2U, 30000U, 3U);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    serve_runs();
+    script_records(2U, 8U, 2U, 30000U, 3U); /* 5 and 6 evicted */
+    (void)furnace_hmi_controller_client_open_run_record(&fx.client, 5U);
+    advance(10U);
+    serve_runs();
+    EXPECT(r->state == FURNACE_HMI_RUN_READ_NOT_FOUND && !r->reading, "not found");
+    end();
+}
+
+
+/*
+ * Found by the end-to-end workflow (WI-H13-b1): a read asked for before the first controller
+ * session is known survives that session's start, which discards everything read before.
+ */
+static void reads_asked_before_the_first_session(void)
+{
+    begin("reads asked before the first controller session");
+    script_records(1U, 4U, 1U, 30000U, 1U);
+    EXPECT(!furnace_hmi_controller_client_read_diag_config(&fx.client), "not current yet");
+    EXPECT(!furnace_hmi_controller_client_read_run_records(&fx.client), "not current yet");
+    EXPECT(!furnace_hmi_controller_client_read_history(&fx.client), "not current yet");
+    advance(100U);
+    EXPECT(fx.config_sent == 0U && fx.runs_sent == 0U && fx.history_sent == 0U, "nothing sent before the session");
+    status_sequence = 10U;
+    synchronize(SESSION_A, status_sequence);
+    advance(10U);
+    EXPECT(fx.config_sent == 1U, "the recording settings are read once current");
+    EXPECT(fx.runs_sent == 1U && fx.last_run_type == FURNACE_WIRE_MSG_RUN_RECORD_REQUEST,
+           "the run records are listed once current");
+    EXPECT(fx.history_sent == 1U, "the history is read once current");
+    end();
+}
+
+/* A read in flight when another controller session starts is asked again in the new one. */
+static void reads_in_flight_across_a_new_session(void)
+{
+    begin_diagnostics("reads in flight across a new controller session");
+    script_records(1U, 4U, 1U, 30000U, 1U);
+    (void)furnace_hmi_controller_client_read_diag_config(&fx.client);
+    (void)furnace_hmi_controller_client_read_run_records(&fx.client);
+    advance(10U);
+    EXPECT(fx.config_sent == 1U && fx.runs_sent == 1U, "both sent");
+    send_hello_ack(HELLO_OK, SESSION_B);
+    send_capabilities(0U, SESSION_B);
+    advance(10U);
+    EXPECT(!recording()->valid && run_records()->state == FURNACE_HMI_RUN_READ_NONE,
+           "the new session discards what was read");
+    status_sequence = 20U;
+    send_status(status_sequence, 1234, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_B);
+    send_fault_list(obs()->snapshot_request_id, status_sequence, 0U, 0U, 0U);
+    send_snapshot_end(obs()->snapshot_request_id, status_sequence, 3U, 5U);
+    advance(10U);
+    EXPECT(obs()->link == FURNACE_HMI_LINK_CONNECTED, "current in the new session");
+    EXPECT(fx.config_sent == 2U && fx.runs_sent == 2U, "both asked again in the new session");
+    end();
+}
+
 int controller_client_tests_run(void)
 {
     failures = 0;
+    reads_asked_before_the_first_session();
+    reads_in_flight_across_a_new_session();
+    recording_read_on_request();
+    recording_change_applied_and_refused();
+    recording_result_held_over_an_older_read();
+    unresolved_recording_change_reads_again();
+    run_records_listed();
+    run_records_unavailable_and_empty();
+    run_records_listing_shifted();
+    run_record_opened();
+    run_trace_changed_between_pages();
+    run_record_busy_lost_and_given_up();
+    run_records_follow_the_link();
+    run_record_not_found();
     history_ignores_stale_and_repeated();
     history_gives_up_an_unanswered_log();
     history_asked_while_silent();

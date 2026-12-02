@@ -9,14 +9,14 @@ The index contains repository-relative paths only and deliberately omits generat
 
 | Item | Count |
 | --- | ---: |
-| Repository files | 423 |
-| Git-tracked files | 423 |
+| Repository files | 426 |
+| Git-tracked files | 426 |
 | Git-untracked files | 0 |
-| Manually maintained files | 370 |
+| Manually maintained files | 373 |
 | Generated files | 53 |
 | Modules | 41 |
 | Build targets | 120 |
-| Compile units | 87 |
+| Compile units | 88 |
 | Boards | 1 |
 
 ## Inputs
@@ -45,7 +45,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `.codex/agents` | 10 | agent-configuration |
 | `.codex/config.toml` | 1 | agent-configuration |
 | `.vscode` | 5 | configuration |
-| `app/hmi/client` | 12 | build, header, source |
+| `app/hmi/client` | 15 | build, header, source |
 | `app/hmi/foundation` | 3 | build, header, source |
 | `app/hmi/model` | 5 | build, header, source |
 | `app/hmi/presentation` | 128 | build, configuration, documentation, header, other, source |
@@ -80,7 +80,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 
 | Target | Type | Configuration | Repository sources | External sources |
 | --- | --- | --- | ---: | ---: |
-| `furnace_hmi_client` | STATIC_LIBRARY | `Debug` | 4 | 0 |
+| `furnace_hmi_client` | STATIC_LIBRARY | `Debug` | 5 | 0 |
 | `furnace_hmi_foundation` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_model` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_ui_strings` | STATIC_LIBRARY | `Debug` | 2 | 0 |
@@ -256,11 +256,14 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/client/include/furnace_hmi/controller_diagnostics.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/include/furnace_hmi/controller_library.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/include/furnace_hmi/controller_observation.h` | header | `app/hmi/client` | manual | tracked |
+| `app/hmi/client/include/furnace_hmi/controller_run_records.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_client.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_dashboard.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_diagnostics.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_diagnostics.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_library.c` | source | `app/hmi/client` | manual | tracked |
+| `app/hmi/client/src/controller_run_records.c` | source | `app/hmi/client` | manual | tracked |
+| `app/hmi/client/src/controller_run_records.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/foundation/CMakeLists.txt` | build | `app/hmi/foundation` | manual | tracked |
 | `app/hmi/foundation/include/furnace_hmi/foundation.h` | header | `app/hmi/foundation` | manual | tracked |
 | `app/hmi/foundation/src/foundation.c` | source | `app/hmi/foundation` | manual | tracked |

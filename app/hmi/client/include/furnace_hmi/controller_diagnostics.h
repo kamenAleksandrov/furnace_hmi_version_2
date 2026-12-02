@@ -53,6 +53,21 @@ typedef struct {
     bool history_ready;
     bool history_wanted;
 
+    /*
+     * WI-H13: the recording settings (DIAG_CONFIG), read on request, one read at a time. A
+     * stream's RECORDING_RESULT is held over a DIAG_CONFIG asked for before result_ms plus the
+     * hold the client gives (DIAG_CONFIG can be one status period old).
+     */
+    furnace_hmi_controller_recording_t recording;
+    uint32_t config_request_id;
+    uint32_t config_sent_ms;
+    bool config_pending;
+    bool config_wanted;
+    bool result_held[FURNACE_HMI_CONTROLLER_RECORDING_STREAMS];
+    uint32_t result_ms[FURNACE_HMI_CONTROLLER_RECORDING_STREAMS];
+    bool result_enabled[FURNACE_HMI_CONTROLLER_RECORDING_STREAMS];
+    uint32_t result_interval_ms[FURNACE_HMI_CONTROLLER_RECORDING_STREAMS];
+
     uint32_t generation;
 } furnace_hmi_controller_diagnostics_t;
 

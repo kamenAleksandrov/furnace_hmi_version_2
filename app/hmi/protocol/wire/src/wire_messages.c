@@ -107,6 +107,17 @@ static void io_u64(struct wire_io *io, uint64_t *value)
 	io_uint(io, value, 8U);
 }
 
+static void io_i16(struct wire_io *io, int16_t *value)
+{
+	uint16_t v = (uint16_t)*value;
+
+	io_u16(io, &v);
+	if (!io->encoding) {
+		*value = (v <= (uint16_t)INT16_MAX) ? (int16_t)v
+						    : (int16_t)(-(int32_t)(UINT16_MAX - v) - 1);
+	}
+}
+
 static void io_i32(struct wire_io *io, int32_t *value)
 {
 	uint32_t v = (uint32_t)*value;
@@ -341,6 +352,49 @@ static void io_health_subsystem(struct wire_io *io, struct furnace_wire_health_s
 	io_u8(io, &m->subsystem);
 	io_u8(io, &m->state);
 	io_u32(io, &m->detail);
+}
+
+static void io_recording_stream(struct wire_io *io, struct furnace_wire_recording_stream *m)
+{
+	io_u8(io, &m->stream);
+	io_bool(io, &m->enabled);
+	io_bool(io, &m->operator_adjustable);
+	io_u32(io, &m->interval_ms);
+	io_u32(io, &m->min_ms);
+	io_u32(io, &m->max_ms);
+}
+
+static void io_run_stage(struct wire_io *io, struct furnace_wire_run_stage *m)
+{
+	io_u8(io, &m->result);
+	io_u8(io, &m->kind);
+	io_u32(io, &m->entered_ms);
+	io_u32(io, &m->finished_ms);
+	io_u32(io, &m->nominal_ms);
+	io_i32(io, &m->origin);
+	io_i32(io, &m->target);
+	io_i32(io, &m->entry);
+	io_u32(io, &m->credited_ms);
+	io_u32(io, &m->interrupted_ms);
+	io_u16(io, &m->interruption_count);
+	io_u32(io, &m->excursion_ms);
+	io_u32(io, &m->paused_ms);
+	io_u32(io, &m->holdback_ms);
+	io_u16(io, &m->holdback_count);
+	io_i32(io, &m->max_lag);
+	io_i32(io, &m->max_overshoot);
+	io_i32(io, &m->max_deviation);
+	io_u32(io, &m->approach_end_ms);
+	io_u32(io, &m->undershoot_ms);
+	io_u32(io, &m->decision_wait_ms);
+	io_u16(io, &m->decision_count);
+}
+
+static void io_trace_point(struct wire_io *io, struct furnace_wire_trace_point *m)
+{
+	io_i16(io, &m->low);
+	io_i16(io, &m->high);
+	io_i16(io, &m->setpoint);
 }
 
 static void io_event_param(struct wire_io *io, struct furnace_wire_event_param *m)
@@ -745,6 +799,40 @@ static void io_msg_event_history_request(struct wire_io *io,
 	io_u64(io, &m->to_ms);
 }
 
+static void io_msg_diag_config_request(struct wire_io *io,
+				       struct furnace_wire_diag_config_request *m)
+{
+	io_envelope(io, &m->envelope);
+}
+
+static void io_msg_recording_change(struct wire_io *io, struct furnace_wire_recording_change *m)
+{
+	io_envelope(io, &m->envelope);
+	io_enum8(io, &m->stream, 0U, 2U);
+	io_bool(io, &m->enabled);
+	io_u32(io, &m->interval_ms);
+}
+
+static void io_msg_run_record_request(struct wire_io *io, struct furnace_wire_run_record_request *m)
+{
+	io_envelope(io, &m->envelope);
+	io_u8(io, &m->index);
+}
+
+static void io_msg_run_stages_request(struct wire_io *io, struct furnace_wire_run_stages_request *m)
+{
+	io_envelope(io, &m->envelope);
+	io_u32(io, &m->sequence);
+	io_u8(io, &m->first_stage);
+}
+
+static void io_msg_run_trace_request(struct wire_io *io, struct furnace_wire_run_trace_request *m)
+{
+	io_envelope(io, &m->envelope);
+	io_u32(io, &m->sequence);
+	io_u16(io, &m->first_point);
+}
+
 static void io_msg_hello_ack(struct wire_io *io, struct furnace_wire_hello_ack *m)
 {
 	io_u8(io, &m->result);
@@ -1097,6 +1185,88 @@ static void io_msg_event_history_page(struct wire_io *io, struct furnace_wire_ev
 	}
 }
 
+static void io_msg_diag_config(struct wire_io *io, struct furnace_wire_diag_config *m)
+{
+	io_u32(io, &m->request_id);
+	io_count(io, &m->streams_count, 4U);
+	for (uint8_t i = 0U; (i < m->streams_count) && !io->failed; i++) {
+		io_recording_stream(io, &m->streams[i]);
+	}
+}
+
+static void io_msg_recording_result(struct wire_io *io, struct furnace_wire_recording_result *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->stream);
+	io_u8(io, &m->result);
+	io_bool(io, &m->enabled);
+	io_u32(io, &m->interval_ms);
+}
+
+static void io_msg_run_record(struct wire_io *io, struct furnace_wire_run_record *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->result);
+	io_u8(io, &m->records);
+	io_u32(io, &m->sequence);
+	io_u8(io, &m->state);
+	io_u32(io, &m->run_id);
+	io_u8(io, &m->session_kind);
+	io_u32(io, &m->program_id);
+	io_u32(io, &m->program_revision);
+	io_utf8(io, m->program_name, 124U);
+	io_u8(io, &m->starting_stage);
+	io_u8(io, &m->stage_count);
+	io_u8(io, &m->stage_index);
+	io_i32(io, &m->start_temperature);
+	io_u32(io, &m->start_boot);
+	io_u32(io, &m->update_boot);
+	io_bool(io, &m->start_wall_known);
+	io_i64(io, &m->start_wall_ms);
+	io_bool(io, &m->update_wall_known);
+	io_i64(io, &m->update_wall_ms);
+	io_u64(io, &m->run_elapsed_ms);
+	io_u64(io, &m->running_ms);
+	io_u64(io, &m->paused_ms);
+	io_u64(io, &m->accepted_ms);
+	io_u8(io, &m->outcome);
+	io_u8(io, &m->termination);
+	io_u32(io, &m->review_flags);
+	io_u32(io, &m->pause_reasons);
+	io_u8(io, &m->cooling);
+	io_bool(io, &m->cooling_interrupted);
+	io_u64(io, &m->cooling_ms);
+	io_u32(io, &m->trace_interval_ms);
+	io_u16(io, &m->trace_count);
+}
+
+static void io_msg_run_stages(struct wire_io *io, struct furnace_wire_run_stages *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->result);
+	io_u32(io, &m->sequence);
+	io_u8(io, &m->stage_count);
+	io_u8(io, &m->first_stage);
+	io_count(io, &m->stages_count, 12U);
+	for (uint8_t i = 0U; (i < m->stages_count) && !io->failed; i++) {
+		io_run_stage(io, &m->stages[i]);
+	}
+}
+
+static void io_msg_run_trace(struct wire_io *io, struct furnace_wire_run_trace *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->result);
+	io_u32(io, &m->sequence);
+	io_u32(io, &m->interval_ms);
+	io_u16(io, &m->count);
+	io_u16(io, &m->first_point);
+	io_count(io, &m->points_count, 128U);
+	for (uint8_t i = 0U; (i < m->points_count) && !io->failed; i++) {
+		io_trace_point(io, &m->points[i]);
+	}
+}
+
 /* False when the type has no layout. */
 static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 {
@@ -1188,6 +1358,21 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 	case FURNACE_WIRE_MSG_EVENT_HISTORY_REQUEST:
 		io_msg_event_history_request(io, &m->u.event_history_request);
 		return true;
+	case FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST:
+		io_msg_diag_config_request(io, &m->u.diag_config_request);
+		return true;
+	case FURNACE_WIRE_MSG_RECORDING_CHANGE:
+		io_msg_recording_change(io, &m->u.recording_change);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_RECORD_REQUEST:
+		io_msg_run_record_request(io, &m->u.run_record_request);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_STAGES_REQUEST:
+		io_msg_run_stages_request(io, &m->u.run_stages_request);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_TRACE_REQUEST:
+		io_msg_run_trace_request(io, &m->u.run_trace_request);
+		return true;
 	case FURNACE_WIRE_MSG_HELLO_ACK:
 		io_msg_hello_ack(io, &m->u.hello_ack);
 		return true;
@@ -1274,6 +1459,21 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 		return true;
 	case FURNACE_WIRE_MSG_EVENT_HISTORY_PAGE:
 		io_msg_event_history_page(io, &m->u.event_history_page);
+		return true;
+	case FURNACE_WIRE_MSG_DIAG_CONFIG:
+		io_msg_diag_config(io, &m->u.diag_config);
+		return true;
+	case FURNACE_WIRE_MSG_RECORDING_RESULT:
+		io_msg_recording_result(io, &m->u.recording_result);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_RECORD:
+		io_msg_run_record(io, &m->u.run_record);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_STAGES:
+		io_msg_run_stages(io, &m->u.run_stages);
+		return true;
+	case FURNACE_WIRE_MSG_RUN_TRACE:
+		io_msg_run_trace(io, &m->u.run_trace);
 		return true;
 	default:
 		return false;
