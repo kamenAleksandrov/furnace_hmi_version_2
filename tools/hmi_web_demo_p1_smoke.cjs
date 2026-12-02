@@ -598,6 +598,35 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('[...document.querySelectorAll(".fault-row button")].find(b=>b.textContent==="Recover").click()');
     assert.strictEqual(await evaluate('demoFaults.length+"|"+!!document.querySelector(".fault-banner")'), '0|false');
     await evaluate('document.getElementById("message").close()');
+    // WI-A06 (SIMULATION ONLY): the simulated PROGRAM_CHECK answers as the controller, with the firmware's own cases
+    // (core/program test_editing.c, fixture profile A), as tests/host/simulated_program_check_tests.c for the labs.
+    await evaluate(`window.__A=${JSON.stringify({maxStages: 18, targetMin: 200, targetMax: 1800, rateMin: 1, rateMax: 30, curingMaxMinutes: 2880, recommendedMinutes: 0})};
+      window.__ref=()=>({name:'Reference',fillStage:255,fillMinutes:0,stages:[{kind:1,target:800,rate:20,minutes:0},{kind:2,target:0,rate:0,minutes:30},{kind:1,target:1500,rate:10,minutes:0},{kind:2,target:0,rate:0,minutes:60}]});
+      window.__check=(d,ref=200,l=window.__A)=>answerProgramCheck(d,l,ref,7);
+      window.__fill=(ref,stage,minutes,l=window.__A)=>{const d=window.__ref();d.fillStage=stage;d.fillMinutes=minutes;const a=answerProgramCheck(d,l,ref,7);return [a.fillResult,a.fillFrom,a.fillOptions.map(o=>o.rate+':'+o.stageS).join(',')].join('|');}`);
+    assert.strictEqual(await evaluate('(()=>{const a=__check(__ref());return [a.number,a.valid,a.errorStage,a.curingEstimateS,a.plan.map(p=>p.endS+"@"+p.endTenths).join(","),a.exceedsRecommended,a.aboveMaximum,a.fillResult].join("|")})()'),
+        '7|true|255|11400|1800@800,3600@800,7800@1500,11400@1500|false|false|0');
+    assert.strictEqual(await evaluate('(()=>{const d={name:"Round",fillStage:255,fillMinutes:0,stages:[{kind:1,target:201,rate:7,minutes:0},{kind:1,target:202,rate:3,minutes:0}]};return __check(d).plan.map(p=>p.endS).join(",")})()'), '9,29');
+    assert.strictEqual(await evaluate('__check(__ref(),950).plan.map(p=>p.endS).join(",")'), '0,1800,6000,9600');
+    assert.strictEqual(await evaluate('(()=>{const d=__ref();d.stages[2].target=1900;const a=__check(d);return [a.valid,a.errorReason,a.errorField,a.errorStage,a.plan.length,a.plan[2].endS,a.exceedsRecommended].join("|")})()'), 'false|13|6|2|4|10200|false');
+    assert.strictEqual(await evaluate('(()=>{const d=__ref();d.stages[2].rate=0;const a=__check(d);return [a.errorReason,a.errorField,a.errorStage,a.plan.length,a.curingEstimateS].join("|")})()'), '12|7|2|0|0');
+    assert.strictEqual(await evaluate('(()=>{const d=__ref();d.stages[2].target=800;const a=__check(d);return [a.errorReason,a.errorField,a.errorStage].join("|")})()'), '11|6|2');
+    assert.strictEqual(await evaluate('(()=>{const d=__ref();d.stages[1].minutes=0;const a=__check(d);return [a.errorReason,a.errorField,a.errorStage].join("|")})()'), '12|8|1');
+    assert.strictEqual(await evaluate('(()=>{const d=__ref();d.stages=[{kind:2,target:0,rate:0,minutes:10}];const a=__check(d);return [a.errorReason,a.errorField,a.errorStage,a.plan.length].join("|")})()'), '10|5|0|0');
+    assert.strictEqual(await evaluate('(()=>{const r=[];for(const n of ["", " \\u00a0 ", "0123456789012345678901234567890", "01234567890123456789012345678901", "A\\tB", "Програма"]){const d=__ref();d.name=n;const a=__check(d);r.push(a.valid?"ok":a.errorReason+"/"+a.errorField)}return r.join(",")})()'), 'ok,4/3,ok,15/3,6/3,ok');
+    assert.strictEqual(await evaluate('(()=>{const l={...__A,recommendedMinutes:189};const a=__check(__ref(),200,l);const m={...__A,curingMaxMinutes:189};const b=__check(__ref(),200,m);return [a.valid,a.exceedsRecommended,a.aboveMaximum,b.valid,b.errorReason,b.errorField,b.aboveMaximum,b.exceedsRecommended,b.curingEstimateS].join("|")})()'), 'true|true|false|false|13|9|true|true|11400');
+    assert.strictEqual(await evaluate('__fill(200,0,30)'), '1|200|20:1800');
+    assert.strictEqual(await evaluate('__fill(200,0,250)'), '2|200|3:12000,2:18000');
+    assert.strictEqual(await evaluate('__fill(200,2,35)'), '1|800|20:2100');
+    assert.strictEqual(await evaluate('__fill(200,2,23)'), '2|800|30:1400');
+    assert.strictEqual(await evaluate('__fill(200,2,10000)'), '2|800|1:42000');
+    assert.strictEqual(await evaluate('__fill(200,0,19)'), '5|200|');
+    assert.strictEqual(await evaluate('__fill(200,0,130,{...__A,rateMin:5})'), '2|200|5:7200');
+    assert.strictEqual(await evaluate('[__fill(200,1,30),__fill(200,4,30),__fill(800,0,30),__fill(200,0,0)].join(" ")'), '3|0| 3|0| 4|800| 6|200|');
+    // The simulated link answers each check with its number, after a short delay.
+    await evaluate('window.__answers=[];requestProgramCheck(__ref(),a=>__answers.push(a.number));requestProgramCheck(__ref(),a=>__answers.push(a.number))');
+    await waitFor('window.__answers.length === 2', 30);
+    assert.strictEqual(await evaluate('__answers[1]===programCheckAsked&&__answers[0]===programCheckAsked-1'), true);
     // WI-F08: a latch only a service action recovers says so and offers no Recover, as on the screens.
     await evaluate("demoFaults.push({id:15,source:0,active:false,latched:true,acknowledged:true,recovery:'service',occurrences:1});openFaults()");
     assert.strictEqual(await evaluate('[...document.querySelectorAll(".fault-row small")].some(s=>s.textContent===t("UI_LAB_FAULT_SERVICE_NEEDED"))+"|"+[...document.querySelectorAll(".fault-row button")].some(b=>b.textContent==="Recover")'), 'true|false');

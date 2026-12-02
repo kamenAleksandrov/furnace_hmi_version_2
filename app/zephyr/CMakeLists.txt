@@ -66,6 +66,7 @@ if(CONFIG_LVGL)
     "${FURNACE_HMI_CLIENT_DIR}/src/controller_client.c"
     "${FURNACE_HMI_CLIENT_DIR}/src/controller_diagnostics.c"
     "${FURNACE_HMI_CLIENT_DIR}/src/controller_run_records.c"
+    "${FURNACE_HMI_CLIENT_DIR}/src/controller_program_check.c"
     "${FURNACE_HMI_CLIENT_DIR}/src/controller_library.c"
     "${FURNACE_HMI_CLIENT_DIR}/src/controller_dashboard.c"
     "${FURNACE_HMI_WIRE_DIR}/src/crc32.c"

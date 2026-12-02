@@ -9,6 +9,7 @@
 #include <furnace_hmi/controller_library.h>
 #include <furnace_hmi/controller_observation.h>
 #include <furnace_hmi/diagnostics_model.h>
+#include <furnace_hmi/program_check_model.h>
 
 /**
  * Start the link thread: the controller client on the controller-link UART.
@@ -65,6 +66,23 @@ void furnace_hmi_controller_link_read_run_records(void);
  * request replaces one not yet taken. Never waits.
  */
 void furnace_hmi_controller_link_open_run_record(uint32_t sequence);
+
+/**
+ * Hand the editor's draft to the link thread for the controller's check (WI-A06, PROGRAM_CHECK).
+ * A newer draft replaces one not yet taken. Waits only while the link thread copies a draft:
+ * returns the draft's number (never 0),
+ * which furnace_hmi_controller_link_take_program_check() reports once the client has it.
+ */
+uint32_t furnace_hmi_controller_link_check_program(const furnace_hmi_program_draft_t *draft);
+
+/**
+ * Copy the newest published check (WI-A06) when newer than *seen, and update *seen. *draft is the
+ * number of the newest draft the client has: check->state, and a check->answer whose
+ * answer.number equals check->asked, are that draft's (an older draft's answer is stale). Never
+ * waits, as furnace_hmi_controller_link_take().
+ */
+bool furnace_hmi_controller_link_take_program_check(furnace_hmi_program_check_t *check,
+                                                    uint32_t *draft, uint32_t *seen);
 
 /**
  * Hand an operator command to the link thread, which submits it at its next

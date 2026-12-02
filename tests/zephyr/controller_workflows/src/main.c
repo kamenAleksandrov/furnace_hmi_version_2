@@ -1024,3 +1024,95 @@ ZTEST(controller_workflows, test_j_filtered_history)
                      (unsigned int)history.entries[i].mono_ms);
     }
 }
+
+/*
+ * WI-A06: the editor's draft checked by the controller through the HMI's link (PROGRAM_CHECK):
+ * the plan and estimate from the controller's planning reference, a rate filled for a wanted
+ * duration, and the first error as Save would report it. Nothing is stored.
+ */
+static furnace_hmi_program_check_t check;
+static uint32_t check_draft;
+static uint32_t check_seen;
+static uint32_t check_handed;
+
+static bool check_answered(void)
+{
+    (void)furnace_hmi_controller_link_take_program_check(&check, &check_draft, &check_seen);
+    return check_draft == check_handed && check.state == FURNACE_HMI_PROGRAM_CHECK_ANSWERED &&
+           check.answer_known && check.answer.number == check.asked;
+}
+
+static void check_program(const furnace_hmi_program_draft_t *draft)
+{
+    check_handed = furnace_hmi_controller_link_check_program(draft);
+    zassert_true(wait_until(check_answered), "no answer to the check: draft %u of %u, state %u",
+                 (unsigned int)check_draft, (unsigned int)check_handed, check.state);
+    printk("workflow: check %u valid %u error %u/%u/%u reference %d estimate %u plan %u fill %u from %d "
+           "options %u\n",
+           (unsigned int)check.answer.number, check.answer.valid, check.answer.error_reason,
+           check.answer.error_field, check.answer.error_stage, check.answer.planning_reference_decicelsius,
+           (unsigned int)check.answer.curing_estimate_s, check.answer.plan_count, check.answer.fill_result,
+           check.answer.fill_from_decicelsius, check.answer.fill_option_count);
+}
+
+ZTEST(controller_workflows, test_k_program_check)
+{
+    furnace_hmi_program_draft_t draft = {.stage_count = 2U, .fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL};
+    int32_t reference;
+    int32_t target;
+    uint32_t library_revision;
+
+    zassert_true(wait_until(settings_known), "no capabilities or settings");
+    reference = obs.planning_reference_decicelsius;
+    library_revision = obs.library_revision;
+    /* 30.0 °C above the reference at 2.0 °C/min (15 min), then 30 min: within every fixture's limits. */
+    target = reference + 300;
+    zassert_true(target <= obs.target_max_decicelsius && obs.rate_min_decicelsius_per_min <= 20 &&
+                     obs.rate_max_decicelsius_per_min >= 20,
+                 "the draft lies within the limits");
+    (void)memcpy(draft.name, "Workflow check", sizeof("Workflow check"));
+    draft.stages[0] = (furnace_hmi_program_check_stage_t){
+        .kind = FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING, .target_decicelsius = target, .rate_decicelsius_per_min = 20};
+    draft.stages[1] = (furnace_hmi_program_check_stage_t){.kind = FURNACE_HMI_PROGRAM_CHECK_STAGE_HOLD,
+                                                           .duration_minutes = 30U};
+    check_program(&draft);
+    zassert_true(check.answer.valid, "valid: error %u/%u", check.answer.error_reason, check.answer.error_field);
+    zassert_equal(check.answer.planning_reference_decicelsius, reference, "planned from the reference");
+    zassert_equal(check.answer.plan_count, 2U);
+    zassert_equal(check.answer.plan[0].end_s, 900U, "15 min ramp");
+    zassert_equal(check.answer.plan[0].end_decicelsius, target);
+    zassert_equal(check.answer.plan[1].end_s, 2700U, "then 30 min");
+    zassert_equal(check.answer.plan[1].end_decicelsius, target, "a Hold keeps the target");
+    zassert_equal(check.answer.curing_estimate_s, 2700U, "the estimate is the plan's end");
+    zassert_equal(check.answer.fill_result, FURNACE_HMI_PROGRAM_FILL_NOT_ASKED);
+
+    /* A duration instead of a rate: 30.0 °C in 100 min is 0.3 °C/min exactly, if the limits allow it. */
+    draft.stages[0].rate_decicelsius_per_min = 0;
+    draft.fill_stage = 0U;
+    draft.fill_minutes = 100U; /* 0.3 °C/min */
+    check_program(&draft);
+    zassert_equal(check.answer.fill_from_decicelsius, reference, "the first ramp starts at the reference");
+    if (obs.rate_min_decicelsius_per_min <= 3) {
+        zassert_equal(check.answer.fill_result, FURNACE_HMI_PROGRAM_FILL_EXACT, "EXACT: %u", check.answer.fill_result);
+        zassert_equal(check.answer.fill_option_count, 1U);
+        zassert_equal(check.answer.fill_options[0].rate_decicelsius_per_min, 3);
+        zassert_equal(check.answer.fill_options[0].stage_s, 6000U);
+    }
+    zassert_false(check.answer.valid, "rate 0 is still the draft's error");
+    zassert_equal(check.answer.error_field, FURNACE_HMI_PROGRAM_FIELD_RATE);
+    zassert_equal(check.answer.plan_count, 0U, "rate 0 cannot be planned");
+
+    /* The first error as Save reports it: a second Heating stage not above the first. */
+    draft.fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
+    draft.stages[0].rate_decicelsius_per_min = 20;
+    draft.stages[1] = (furnace_hmi_program_check_stage_t){
+        .kind = FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING, .target_decicelsius = target, .rate_decicelsius_per_min = 20};
+    check_program(&draft);
+    zassert_false(check.answer.valid);
+    zassert_equal(check.answer.error_reason, FURNACE_HMI_PROGRAM_REASON_NOT_INCREASING);
+    zassert_equal(check.answer.error_field, FURNACE_HMI_PROGRAM_FIELD_TARGET);
+    zassert_equal(check.answer.error_stage, 1U);
+    zassert_equal(check.answer.plan_count, 2U, "the preview follows the edit");
+    refresh();
+    zassert_equal(obs.library_revision, library_revision, "nothing is stored");
+}

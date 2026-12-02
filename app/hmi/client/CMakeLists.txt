@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.28.0)
 # The controller client (WI-H06): portable, single-threaded, no platform calls.
 add_library(furnace_hmi_client STATIC
   src/controller_client.c src/controller_dashboard.c src/controller_diagnostics.c
-  src/controller_run_records.c
+  src/controller_run_records.c src/controller_program_check.c
   src/controller_library.c)
 add_library(furnace_hmi::client ALIAS furnace_hmi_client)
 

@@ -58,6 +58,16 @@ static atomic_t recording_wanted;
 static atomic_t run_records_wanted;
 /* The record to open (its sequence), 0 when none is asked for. */
 static atomic_t run_record_wanted;
+/*
+ * WI-A06: the editor's newest draft (handed over by the GUI, numbered draft_handed) and the
+ * number the client has (draft_taken); the check is published with it, under mailbox_lock.
+ */
+static K_MUTEX_DEFINE(draft_lock);
+static furnace_hmi_program_draft_t draft_mailbox;
+static uint32_t draft_handed;
+static furnace_hmi_program_check_t check_mailbox;
+static uint32_t check_draft;
+static uint32_t check_sequence;
 
 /* Commands from the GUI context to the link thread: one slot each for ordinary and Stop. */
 struct command_slot {
@@ -182,6 +192,35 @@ static void publish_run_records(void)
     (void)k_mutex_unlock(&mailbox_lock);
 }
 
+static void publish_program_check(uint32_t draft)
+{
+    (void)k_mutex_lock(&mailbox_lock, K_FOREVER);
+    check_mailbox = *furnace_hmi_controller_client_program_check(&client);
+    check_draft = draft;
+    check_sequence++;
+    (void)k_mutex_unlock(&mailbox_lock);
+}
+
+/* WI-A06: the newest draft handed over, if the client does not have it yet. */
+static bool take_draft(uint32_t *taken)
+{
+    /* Static: a draft holds a whole program, too much for the thread's stack. */
+    static furnace_hmi_program_draft_t draft;
+    bool newer;
+
+    (void)k_mutex_lock(&draft_lock, K_FOREVER);
+    newer = (draft_handed != *taken);
+    if (newer) {
+        draft = draft_mailbox;
+        *taken = draft_handed;
+    }
+    (void)k_mutex_unlock(&draft_lock);
+    if (newer) {
+        (void)furnace_hmi_controller_client_check_program(&client, &draft);
+    }
+    return newer;
+}
+
 /* Submit what the GUI context handed over; the client reports each outcome. */
 static void take_commands(void)
 {
@@ -268,6 +307,8 @@ static void link_main(void *p1, void *p2, void *p3)
     uint32_t published_library;
     uint32_t published_diagnostics;
     uint32_t published_run_records;
+    uint32_t published_check;
+    uint32_t draft_taken = 0U;
     uint32_t last_publish;
     uint32_t last_trace;
     uint32_t rx_paused_at = 0U;
@@ -282,6 +323,7 @@ static void link_main(void *p1, void *p2, void *p3)
     published_library = furnace_hmi_controller_client_library_generation(&client) - 1U;
     published_diagnostics = furnace_hmi_controller_client_diagnostics_generation(&client) - 1U;
     published_run_records = furnace_hmi_controller_client_run_records_generation(&client) - 1U;
+    published_check = furnace_hmi_controller_client_program_check_generation(&client);
     last_publish = k_uptime_get_32();
     last_trace = last_publish;
 
@@ -316,6 +358,7 @@ static void link_main(void *p1, void *p2, void *p3)
                 (void)furnace_hmi_controller_client_open_run_record(&client, (uint32_t)sequence);
             }
         }
+        (void)take_draft(&draft_taken);
         furnace_hmi_controller_client_poll(&client, now);
         take_commands();
         o = furnace_hmi_controller_client_observation(&client);
@@ -336,6 +379,10 @@ static void link_main(void *p1, void *p2, void *p3)
         if (furnace_hmi_controller_client_run_records_generation(&client) != published_run_records) {
             publish_run_records();
             published_run_records = furnace_hmi_controller_client_run_records_generation(&client);
+        }
+        if (furnace_hmi_controller_client_program_check_generation(&client) != published_check) {
+            publish_program_check(draft_taken);
+            published_check = furnace_hmi_controller_client_program_check_generation(&client);
         }
         if (o->link != traced_link || o->availability != traced_availability ||
             (uint32_t)(now - last_trace) >= TRACE_INTERVAL_MS) {
@@ -459,6 +506,36 @@ void furnace_hmi_controller_link_read_run_records(void)
 void furnace_hmi_controller_link_open_run_record(uint32_t sequence)
 {
     (void)atomic_set(&run_record_wanted, (atomic_val_t)sequence);
+}
+
+uint32_t furnace_hmi_controller_link_check_program(const furnace_hmi_program_draft_t *draft)
+{
+    uint32_t number;
+
+    (void)k_mutex_lock(&draft_lock, K_FOREVER);
+    draft_mailbox = *draft;
+    draft_handed = (draft_handed == UINT32_MAX) ? 1U : draft_handed + 1U;
+    number = draft_handed;
+    (void)k_mutex_unlock(&draft_lock);
+    return number;
+}
+
+bool furnace_hmi_controller_link_take_program_check(furnace_hmi_program_check_t *check,
+                                                    uint32_t *draft, uint32_t *seen)
+{
+    bool taken = false;
+
+    if (k_mutex_lock(&mailbox_lock, K_NO_WAIT) != 0) {
+        return false;
+    }
+    if (check_sequence != *seen) {
+        *check = check_mailbox;
+        *draft = check_draft;
+        *seen = check_sequence;
+        taken = true;
+    }
+    (void)k_mutex_unlock(&mailbox_lock);
+    return taken;
 }
 
 uint32_t furnace_hmi_controller_link_submit(const furnace_hmi_command_t *command)

@@ -13,6 +13,7 @@
 #include <furnace_hmi/controller_diagnostics.h>
 #include <furnace_hmi/controller_library.h>
 #include <furnace_hmi/controller_observation.h>
+#include <furnace_hmi/controller_program_check.h>
 #include <furnace_hmi/controller_run_records.h>
 
 #ifdef __cplusplus
@@ -161,6 +162,8 @@ typedef struct {
     furnace_hmi_controller_diagnostics_t diagnostics;
     /** The controller's run records (WI-H13). */
     furnace_hmi_controller_run_reader_t run_records;
+    /** The checks of the editor's unsaved drafts (WI-A06). */
+    furnace_hmi_controller_checker_t checker;
 } furnace_hmi_controller_client_t;
 
 /** Start a client: a new client session, no controller known, HELLO due at once. */
@@ -290,6 +293,26 @@ const furnace_hmi_controller_run_record_t *furnace_hmi_controller_client_run_rec
 
 /** Changes whenever the listing or the opened record changes. */
 uint32_t furnace_hmi_controller_client_run_records_generation(
+    const furnace_hmi_controller_client_t *client
+);
+
+/**
+ * Ask the controller to check an unsaved draft (WI-A06, PROGRAM_CHECK): validation as at Save, the
+ * curing estimate, the preview plan and, with draft->fill_stage, the rate for a wanted duration.
+ * Nothing is stored. The draft supersedes any not yet sent; it is sent once the link is current
+ * and the check in flight, if any, has ended. Returns the check's number (never 0), which the
+ * answer carries.
+ */
+uint32_t furnace_hmi_controller_client_check_program(furnace_hmi_controller_client_t *client,
+                                                     const furnace_hmi_program_draft_t *draft);
+
+/** The newest check asked and the newest answer (WI-A06); valid until the next poll. */
+const furnace_hmi_program_check_t *furnace_hmi_controller_client_program_check(
+    const furnace_hmi_controller_client_t *client
+);
+
+/** Changes whenever the check's state or answer changes. */
+uint32_t furnace_hmi_controller_client_program_check_generation(
     const furnace_hmi_controller_client_t *client
 );
 
