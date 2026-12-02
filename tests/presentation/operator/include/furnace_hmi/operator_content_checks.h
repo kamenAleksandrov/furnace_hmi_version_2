@@ -126,6 +126,12 @@ int furnace_hmi_operator_diagnostics_check(lv_display_t *display, const char **f
 int furnace_hmi_operator_limits_check(lv_display_t *display, const char **failure);
 /* M21-7e: the controller's clock in Settings > Date & time. */
 int furnace_hmi_operator_clock_check(lv_display_t *display, const char **failure);
+/*
+ * WI-H13: Settings > Recording. On a controller: read once per opening, shown with bounds and
+ * authority, a change sent and its answer shown, nothing offered during a run. In the labs: the
+ * simulated controller answers by its rule. Same contract as furnace_hmi_operator_content_check.
+ */
+int furnace_hmi_operator_recording_check(lv_display_t *display, const char **failure);
 
 #ifdef __cplusplus
 }

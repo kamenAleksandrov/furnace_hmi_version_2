@@ -205,6 +205,8 @@ typedef enum {
     FURNACE_HMI_OPERATOR_REQUEST_CLOCK_SET,
     /* WI-H09, raised only without simulated answers: "Restart furnace" (CONTROLLER_RESTART). */
     FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART,
+    /* WI-H13, raised only without simulated answers: a stream's recording (RECORDING_CHANGE). */
+    FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE,
 } furnace_hmi_operator_request_kind_t;
 
 typedef struct {
@@ -240,6 +242,10 @@ typedef struct {
     int32_t planning_reference_decicelsius;
     /* CLOCK_SET: the date and time asked for, Unix ms, UTC. */
     int64_t clock_wall_ms;
+    /* RECORDING_CHANGE: the stream, its enable and its interval, changed together (WI-H13). */
+    uint8_t recording_stream;
+    bool recording_enabled;
+    uint32_t recording_interval_ms;
 } furnace_hmi_operator_request_t;
 
 /* A service record the controller confirmed in this session (Maintenance done). */
@@ -362,6 +368,8 @@ typedef enum {
     FURNACE_HMI_OPERATOR_SETTING_NOT_APPLIED,
     /** No result: it may have been applied; the controller's value is read again. */
     FURNACE_HMI_OPERATOR_SETTING_UNKNOWN,
+    /** WI-H13 recording: refused, the stream is engineering-only. */
+    FURNACE_HMI_OPERATOR_SETTING_ENGINEERING_ONLY,
 } furnace_hmi_operator_setting_outcome_t;
 
 /**
@@ -495,6 +503,18 @@ bool furnace_hmi_operator_screens_set_program_limits(
  */
 bool furnace_hmi_operator_screens_set_clock(furnace_hmi_operator_screens_t *explorer,
                                             const furnace_hmi_operator_controller_clock_t *clock);
+
+/**
+ * The controller's recording settings (WI-H13): Settings > Recording shows them and offers the
+ * operator-adjustable streams within their bounds. The data stays the caller's and must outlive
+ * the screens; call again whenever it changes. Only from the GUI context; the labs keep their
+ * simulated settings and do not call it.
+ */
+bool furnace_hmi_operator_screens_set_recording(furnace_hmi_operator_screens_t *explorer,
+                                                const furnace_hmi_controller_recording_t *recording);
+
+/** True once after Settings > Recording opened; the host then reads the settings (WI-H13). */
+bool furnace_hmi_operator_screens_take_recording_read(furnace_hmi_operator_screens_t *explorer);
 
 /**
  * True once after the operator asked for the controller's history (the Device
@@ -843,6 +863,17 @@ struct furnace_hmi_operator_screens {
     const furnace_hmi_controller_health_t *health;
     const furnace_hmi_controller_history_t *history;
     bool history_read_wanted;
+    /*
+     * WI-H13: the controller's recording settings (set_recording, or the labs' simulation), the
+     * read asked for when the Recording tab opens, and the latest change and its answer.
+     */
+    const furnace_hmi_controller_recording_t *recording;
+    furnace_hmi_controller_recording_t simulated_recording;
+    bool recording_read_wanted;
+    bool recording_tab_shown;
+    uint8_t recording_edit_stream;
+    uint8_t recording_outcome_stream;
+    furnace_hmi_operator_setting_outcome_t recording_outcome;
     /* With simulated answers (the lab): the log above and a health report in the controller's form. */
     furnace_hmi_controller_health_t simulated_health;
     furnace_hmi_controller_history_t simulated_history;

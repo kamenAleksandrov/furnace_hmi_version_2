@@ -38,6 +38,7 @@ bool furnace_hmi_gui_host_init(furnace_hmi_gui_host_t *host, lv_obj_t *parent, u
     /* Nothing read and nothing reported yet. */
     (void)furnace_hmi_operator_screens_set_diagnostics(&host->screens, &host->health,
                                                         &host->history);
+    (void)furnace_hmi_operator_screens_set_recording(&host->screens, &host->shown_recording);
     host->last_taken = now_ms;
     return true;
 }
@@ -93,12 +94,20 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
         (void)furnace_hmi_operator_screens_set_clock(&host->screens, &clock);
     }
     if (furnace_hmi_controller_link_take_diagnostics(&host->health, &host->history,
-                                                     &host->diagnostics_seen)) {
+                                                     &host->recording, &host->diagnostics_seen)) {
         (void)furnace_hmi_operator_screens_set_diagnostics(&host->screens, &host->health,
                                                             &host->history);
+        /* Health comes every few seconds: the Recording tab is redrawn only for new settings. */
+        if (memcmp(&host->recording, &host->shown_recording, sizeof(host->recording)) != 0) {
+            host->shown_recording = host->recording;
+            (void)furnace_hmi_operator_screens_set_recording(&host->screens, &host->shown_recording);
+        }
     }
     if (furnace_hmi_operator_screens_take_history_read(&host->screens)) {
         furnace_hmi_controller_link_read_history();
+    }
+    if (furnace_hmi_operator_screens_take_recording_read(&host->screens)) {
+        furnace_hmi_controller_link_read_recording();
     }
     /* The operator's requests go to the link thread; their outcomes come back as feedback. */
     while (furnace_hmi_operator_screens_take_request(&host->screens, &request)) {

@@ -3005,3 +3005,175 @@ int furnace_hmi_operator_limits_check(lv_display_t *display, const char **failur
     furnace_hmi_operator_screens_destroy(&screens);
     return result;
 }
+
+/* ---- Settings > Recording (WI-H13) ---------------------------------------------------------- */
+
+#define RECORDING_TAB 5U
+
+static furnace_hmi_controller_recording_t fixture_recording;
+
+/* An operator-adjustable trace and an engineering-only health stream, as DIAG_CONFIG gives them. */
+static void recording_fixture(void)
+{
+    (void)memset(&fixture_recording, 0, sizeof(fixture_recording));
+    fixture_recording.valid = true;
+    fixture_recording.count = 2U;
+    fixture_recording.streams[0] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_TRACE, .enabled = true, .operator_adjustable = true,
+        .interval_ms = 30000U, .min_ms = 1000U, .max_ms = 600000U};
+    fixture_recording.streams[1] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_HEALTH, .enabled = true, .operator_adjustable = false,
+        .interval_ms = 90000U, .min_ms = 10000U, .max_ms = 3600000U};
+}
+
+static bool show_recording(void)
+{
+    screens.settings_tab = RECORDING_TAB;
+    return show(FURNACE_HMI_OPERATOR_PAGE_SETTINGS);
+}
+
+/*
+ * On a controller: opening the tab reads the settings once; they are shown with their bounds; an
+ * adjustable stream's change is sent and answered; an engineering-only stream offers nothing; a
+ * run makes the change unavailable, as the controller would refuse it.
+ */
+static int recording_controller_checks(const char **failure)
+{
+    furnace_hmi_operator_request_t request;
+
+    ready_status();
+    if (!update() || !show_recording() || !furnace_hmi_operator_screens_take_recording_read(&screens) ||
+        furnace_hmi_operator_screens_take_recording_read(&screens) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_READ)) {
+        return failed(failure, "Opening Settings > Recording does not read the settings once.", 1200);
+    }
+    if (!show_recording() || furnace_hmi_operator_screens_take_recording_read(&screens)) {
+        return failed(failure, "Drawing the open tab again reads the settings again.", 1201);
+    }
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_HOME) || !show_recording() ||
+        !furnace_hmi_operator_screens_take_recording_read(&screens)) {
+        return failed(failure, "Opening the tab again does not read the settings again.", 1202);
+    }
+    recording_fixture();
+    if (!furnace_hmi_operator_screens_set_recording(&screens, &fixture_recording)) {
+        return failed(failure, "The recording settings could not be given.", 1203);
+    }
+    furnace_hmi_probe_settle();
+    if (!furnace_hmi_probe_tree_contains(screens.root, "Every 30 s") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Every 1 min 30 s") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Allowed: 1 s to 10 min.") ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ENGINEERING_ONLY) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ALWAYS_ON)) {
+        return failed(failure, "The recording settings are not shown with their bounds and authority.", 1204);
+    }
+
+    /* The engineering-only stream: tapping it opens nothing and asks nothing. */
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, "Every 1 min 30 s"));
+    if (screens.modal != NULL || !no_request()) {
+        return failed(failure, "An engineering-only stream can be changed.", 1205);
+    }
+
+    /* The interval keypad states the stream and takes whole seconds within the bounds. */
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, "Every 30 s"));
+    if (screens.modal == NULL || !modal_contains("Temperature trace, seconds") || !modal_contains("600")) {
+        return failed(failure, "The interval keypad does not name the stream and its range in seconds.", 1206);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CANCEL));
+    if (screens.modal != NULL || !no_request()) {
+        return failed(failure, "A cancelled keypad changes something.", 1207);
+    }
+
+    /* Off: sent with the interval in effect, then the controller's refusal is shown. */
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE, 90U, &request) ||
+        request.recording_stream != FURNACE_HMI_RECORDING_STREAM_TRACE || request.recording_enabled ||
+        request.recording_interval_ms != 30000U) {
+        return failed(failure, "Turning the trace off does not send its stream, enable and interval.", 1208);
+    }
+    furnace_hmi_probe_settle();
+    if (!page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_PENDING) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)) {
+        return failed(failure, "A change being sent is not shown, or another can be made meanwhile.", 1209);
+    }
+    answer(&state.command_feedback, 90U, FURNACE_HMI_FEEDBACK_REJECTED, 4U);
+    if (!update() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_REFUSED_ENGINEERING)) {
+        return failed(failure, "The controller's refusal is not shown with its reason.", 1210);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE, 91U, &request)) {
+        return failed(failure, "A change cannot be made again after a refusal.", 1211);
+    }
+    answer(&state.command_feedback, 91U, FURNACE_HMI_FEEDBACK_UNRESOLVED, 0U);
+    if (!update() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_UNKNOWN)) {
+        return failed(failure, "A change without an answer is not said to be unknown.", 1212);
+    }
+
+    /* During execution the controller refuses: its reason is shown, and the change can be made later. */
+    if (!show_recording()) {
+        return failed(failure, "Settings > Recording cannot be shown.", 1218);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_RECORDING_CHANGE, 92U, &request)) {
+        return failed(failure, "A change cannot be made after an unknown outcome.", 1216);
+    }
+    furnace_hmi_probe_settle();
+    if (!page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_WAITING)) {
+        return failed(failure, "A change waiting for its answer is not said to wait.", 1217);
+    }
+    answer(&state.command_feedback, 92U, FURNACE_HMI_FEEDBACK_REJECTED, 2U);
+    if (!update() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_SESSION_ACTIVE) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)) {
+        return failed(failure, "A refusal during execution is not shown, or blocks a later change.", 1213);
+    }
+    ready_status();
+    return update() ? 0 : failed(failure, "The idle status was refused.", 1215);
+}
+
+/* The labs: their simulated controller answers by its rule; nothing is asked of a host. */
+static int recording_lab_checks(const char **failure)
+{
+    if (!show_recording() || furnace_hmi_operator_screens_take_recording_read(&screens) ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Every 30 s") ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ENGINEERING_ONLY)) {
+        return failed(failure, "The labs do not show their simulated recording settings.", 1220);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF)));
+    if (!no_request() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_APPLIED) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_ON)) {
+        return failed(failure, "The labs' controller does not apply a change.", 1221);
+    }
+    return 0;
+}
+
+int furnace_hmi_operator_recording_check(lv_display_t *display, const char **failure)
+{
+    lv_display_set_resolution(display, 800, 480);
+    (void)memset(&content, 0, sizeof(content)); /* a controller */
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The operator screens could not be created.", 1199);
+    }
+    furnace_hmi_probe_settle();
+    int result = recording_controller_checks(failure);
+
+    furnace_hmi_operator_screens_destroy(&screens);
+    if (result != 0) {
+        return result;
+    }
+    (void)memset(&content, 0, sizeof(content));
+    content.simulated_responses = true; /* the labs */
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The lab screens could not be created.", 1219);
+    }
+    furnace_hmi_probe_settle();
+    result = recording_lab_checks(failure);
+    furnace_hmi_operator_screens_destroy(&screens);
+    return result;
+}

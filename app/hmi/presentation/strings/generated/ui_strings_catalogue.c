@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1098 of 1098 strings; missing entries are NULL and fall back to English. */
+/* en: 1132 of 1132 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -1106,6 +1106,40 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_REFERENCE_UNKNOWN_OUTCOME] = "No answer received; reading the controller's value again.",
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_REFERENCE_NOT_STORED] = "Applied; the controller cannot store it, so a restart returns the default.",
     [FURNACE_HMI_UI_STRING_UI_LAB_MANUAL_LIMITS_UNKNOWN_NOTE] = "Waiting for the controller's limits.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RECORDING] = "Recording",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_RECORDING] = "What the furnace controller records, and how often.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE] = "Temperature trace",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH] = "Health snapshots",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STREAM_FORMAT] = "Stream %u",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS] = "Event log",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ALWAYS_ON] = "Always on",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS_CAPTION] = "Events and faults are always recorded.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVERY_FORMAT] = "Every %s",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MILLISECONDS_FORMAT] = "%u ms",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_SECONDS_FORMAT] = "%u s",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MINUTES_FORMAT] = "%u min",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_MINUTES_SECONDS_FORMAT] = "%u min %u s",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_RANGE_FORMAT] = "Allowed: %s to %s.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STATE] = "Recording",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ON] = "On",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OFF] = "Off",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_OFF] = "Tap to turn off.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_ON] = "Tap to turn on.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ENGINEERING_ONLY] = "Set by engineering; shown only.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_READ] = "Not read yet",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_READ_CAPTION] = "Read when the controller is connected.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_READING] = "Reading the controller's settings\xE2\x80\xA6",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NONE] = "The controller reports no recording streams.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_WAITING] = "Waiting for the controller's answer.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_KEYPAD_FORMAT] = "%s, seconds",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_PENDING] = "Sending to the controller\xE2\x80\xA6",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_APPLIED] = "Applied by the controller.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUT_OF_RANGE] = "Refused: outside the allowed range.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_SESSION_ACTIVE] = "Refused: a program or Manual session runs.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_BUSY] = "Refused: the controller is busy. Try again.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_REFUSED_ENGINEERING] = "Refused: only engineering can change it.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_NOT_APPLIED] = "Not applied; the settings shown are in effect.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_UNKNOWN] = "No answer received; reading the controller's settings again.",
 };
 
 const furnace_hmi_ui_language_info_t furnace_hmi_ui_language_catalogue[FURNACE_HMI_UI_LANGUAGE_COUNT] = {

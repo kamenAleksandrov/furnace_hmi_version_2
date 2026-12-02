@@ -65,7 +65,17 @@ There are no accounts or authorization tiers.
 
   Values, bounds and writability come from the controller, which validates every change (furnace DIAG-13). Engineering-only items are shown read-only. Any operator may change the operator-adjustable items; there are no accounts.
 - **Link loss.** Diagnostics are shown as stale. The HMI never implies that recording stopped, because the controller keeps recording (furnace DIAG-14). The HMI never synthesizes history or health it did not receive.
-- **Still open:** fields and messages (furnace interface specification, with WI-I08 and WI-I09); retention (furnace SD-22); which settings operators may change and the defaults (SD-23); export path (SD-25).
+- **Placement (product owner, 2026-11-30, furnace WI-H13):**
+  - the recording settings go in a new **Settings > Recording** tab;
+  - the stored run records go in **Programs > Run history**: a list, then one record with its stages and its temperature trace;
+  - the log filters and the health dashboard follow in a later slice.
+- **Recording settings as built (WI-H13-b1):**
+  - The controller's streams are read when the tab opens; `DIAG_CONFIG` and `RECORDING_CHANGE` are in the wire 0.17 amendment.
+  - Each stream shows its interval with its bounds and its on/off. An operator-adjustable stream opens a keypad in whole seconds and toggles on a tap; both send `RECORDING_CHANGE`, and the controller's answer is shown on the stream.
+  - An engineering-only stream is shown only. The event log is shown as always on.
+  - Execution holds the Running and Manual pages, so the tab is not open during a run. The controller refuses a change then anyway (`SESSION_ACTIVE`), and the refusal is shown.
+  - The labs and the web demo simulate an adjustable trace and engineering-only health snapshots. These are simulation values; the defaults and bounds are still SD-23.
+- **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25).
 
 ## Consequences
 

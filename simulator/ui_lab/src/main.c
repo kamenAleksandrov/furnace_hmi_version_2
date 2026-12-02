@@ -863,18 +863,20 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
     }
     if (capture_frame(display, context, directory, "manual-running")) { return 6; }
     if (!tap(context, FURNACE_HMI_UI_STRING_UI_LAB_STOP_PREVIEW)) { return 3; }
-    static const uint8_t settings_tabs[] = { 0U, 1U, 2U, 3U };
+    /* WI-H13: Recording (5) with Connections listed, the fullest rail. */
+    static const uint8_t settings_tabs[] = { 0U, 1U, 2U, 3U, 5U };
     static const char *const settings_names[] = {
         "settings-display",
         "settings-time",
         "settings-connections",
         "settings-system",
+        "settings-recording",
     };
     for (size_t index = 0U; index < sizeof(settings_tabs) / sizeof(settings_tabs[0]); ++index) {
         furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
         if (!render_scenario(context)) { return 3; }
         context->explorer.settings_tab = settings_tabs[index];
-        context->explorer.settings_connections_enabled = settings_tabs[index] == 2U;
+        context->explorer.settings_connections_enabled = settings_tabs[index] == 2U || settings_tabs[index] == 5U;
         if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_SETTINGS) ||
             capture_frame(display, context, directory, settings_names[index])) { return 6; }
     }
