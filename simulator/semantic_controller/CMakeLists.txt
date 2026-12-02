@@ -2,7 +2,7 @@
 
 cmake_minimum_required(VERSION 3.28.0)
 
-add_library(furnace_hmi_simulated_controller STATIC src/simulated_controller.c)
+add_library(furnace_hmi_simulated_controller STATIC src/simulated_controller.c src/simulated_program_check.c)
 add_library(furnace_hmi::simulated_controller ALIAS furnace_hmi_simulated_controller)
 
 target_include_directories(furnace_hmi_simulated_controller

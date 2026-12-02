@@ -53,6 +53,7 @@ enum furnace_wire_msg_type {
 	FURNACE_WIRE_MSG_PROGRAM_SAVE = 0x0052,
 	FURNACE_WIRE_MSG_PROGRAM_DELETE = 0x0053,
 	FURNACE_WIRE_MSG_PROGRAM_ESTIMATE_REQUEST = 0x0054,
+	FURNACE_WIRE_MSG_PROGRAM_CHECK = 0x0055, /* 0.17 amendment (WI-A06) */
 	FURNACE_WIRE_MSG_HEALTH_REQUEST = 0x0060,
 	FURNACE_WIRE_MSG_EVENT_HISTORY_REQUEST = 0x0061,
 	FURNACE_WIRE_MSG_DIAG_CONFIG_REQUEST = 0x0070, /* 0.17 amendment (WI-I09-a) */
@@ -87,6 +88,7 @@ enum furnace_wire_msg_type {
 	FURNACE_WIRE_MSG_PROGRAM_SAVE_RESULT = 0x8052,
 	FURNACE_WIRE_MSG_PROGRAM_DELETE_RESULT = 0x8053,
 	FURNACE_WIRE_MSG_PROGRAM_ESTIMATE = 0x8054,
+	FURNACE_WIRE_MSG_PROGRAM_CHECK_RESULT = 0x8055, /* 0.17 amendment (WI-A06) */
 	FURNACE_WIRE_MSG_HEALTH = 0x8060,
 	FURNACE_WIRE_MSG_EVENT_HISTORY_PAGE = 0x8061,
 	FURNACE_WIRE_MSG_DIAG_CONFIG = 0x8070,      /* 0.17 amendment (WI-I09-a) */
@@ -121,6 +123,17 @@ struct furnace_wire_skipped_stage {
 	uint8_t kind;
 	int32_t target;
 	uint32_t hold_minutes;
+};
+
+/* 0.17 amendment (WI-A06): a draft's preview point and a filled rate. */
+struct furnace_wire_plan_point {
+	uint32_t end_s;
+	int32_t end_temperature;
+};
+
+struct furnace_wire_rate_option {
+	int32_t rate;
+	uint32_t stage_s;
 };
 
 struct furnace_wire_fault_entry {
@@ -541,6 +554,18 @@ struct furnace_wire_program_estimate_request {
 	uint8_t basis;
 };
 
+/* 0.17 amendment (WI-A06): fill_stage 255 asks for no fill. */
+#define FURNACE_WIRE_PROGRAM_CHECK_NO_FILL 0xFFU
+
+struct furnace_wire_program_check {
+	struct furnace_wire_envelope envelope;
+	uint8_t fill_stage;
+	uint32_t fill_minutes;
+	char name[125];
+	uint8_t stages_count;
+	struct furnace_wire_stage stages[18U];
+};
+
 struct furnace_wire_health_request {
 	struct furnace_wire_envelope envelope;
 };
@@ -855,6 +880,25 @@ struct furnace_wire_program_estimate {
 	bool above_maximum;
 };
 
+/* 0.17 amendment (WI-A06): result VALID 0, INVALID 1; fill_result NOT_ASKED 0, then core values. */
+struct furnace_wire_program_check_result {
+	uint32_t request_id;
+	uint8_t result;
+	uint8_t error_reason;
+	uint8_t error_field;
+	uint8_t error_stage;
+	int32_t planning_reference;
+	uint32_t curing_estimate_s;
+	bool exceeds_recommended;
+	bool above_maximum;
+	uint8_t fill_result;
+	int32_t fill_from;
+	uint8_t fill_options_count;
+	struct furnace_wire_rate_option fill_options[2U];
+	uint8_t plan_count;
+	struct furnace_wire_plan_point plan[18U];
+};
+
 struct furnace_wire_health {
 	uint32_t request_id;
 	uint8_t session_id[FURNACE_WIRE_SESSION_ID_SIZE];
@@ -989,6 +1033,7 @@ struct furnace_wire_message {
 		struct furnace_wire_program_save program_save;
 		struct furnace_wire_program_delete program_delete;
 		struct furnace_wire_program_estimate_request program_estimate_request;
+		struct furnace_wire_program_check program_check;
 		struct furnace_wire_health_request health_request;
 		struct furnace_wire_event_history_request event_history_request;
 		struct furnace_wire_diag_config_request diag_config_request;
@@ -1023,6 +1068,7 @@ struct furnace_wire_message {
 		struct furnace_wire_program_save_result program_save_result;
 		struct furnace_wire_program_delete_result program_delete_result;
 		struct furnace_wire_program_estimate program_estimate;
+		struct furnace_wire_program_check_result program_check_result;
 		struct furnace_wire_health health;
 		struct furnace_wire_event_history_page event_history_page;
 		struct furnace_wire_diag_config diag_config;

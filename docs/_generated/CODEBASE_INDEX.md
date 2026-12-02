@@ -9,14 +9,14 @@ The index contains repository-relative paths only and deliberately omits generat
 
 | Item | Count |
 | --- | ---: |
-| Repository files | 426 |
+| Repository files | 433 |
 | Git-tracked files | 426 |
-| Git-untracked files | 0 |
-| Manually maintained files | 373 |
+| Git-untracked files | 7 |
+| Manually maintained files | 380 |
 | Generated files | 53 |
 | Modules | 41 |
-| Build targets | 120 |
-| Compile units | 88 |
+| Build targets | 121 |
+| Compile units | 91 |
 | Boards | 1 |
 
 ## Inputs
@@ -45,9 +45,9 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `.codex/agents` | 10 | agent-configuration |
 | `.codex/config.toml` | 1 | agent-configuration |
 | `.vscode` | 5 | configuration |
-| `app/hmi/client` | 15 | build, header, source |
+| `app/hmi/client` | 18 | build, header, source |
 | `app/hmi/foundation` | 3 | build, header, source |
-| `app/hmi/model` | 5 | build, header, source |
+| `app/hmi/model` | 6 | build, header, source |
 | `app/hmi/presentation` | 128 | build, configuration, documentation, header, other, source |
 | `app/hmi/protocol` | 9 | build, configuration, documentation, header, source |
 | `app/hmi/transport` | 4 | build, header, source |
@@ -67,11 +67,11 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `docs/_generated` | 2 | documentation |
 | `docs/images` | 27 | documentation |
 | `simulator/desktop` | 5 | build, header, source |
-| `simulator/semantic_controller` | 3 | build, header, source |
+| `simulator/semantic_controller` | 5 | build, header, source |
 | `simulator/ui_lab` | 7 | build, documentation, header, source |
 | `tests/client` | 4 | test |
 | `tests/conformance` | 5 | test |
-| `tests/host` | 5 | test |
+| `tests/host` | 6 | test |
 | `tests/presentation` | 8 | test |
 | `tests/zephyr` | 32 | test |
 | `tools` | 26 | test, tool |
@@ -80,7 +80,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 
 | Target | Type | Configuration | Repository sources | External sources |
 | --- | --- | --- | ---: | ---: |
-| `furnace_hmi_client` | STATIC_LIBRARY | `Debug` | 5 | 0 |
+| `furnace_hmi_client` | STATIC_LIBRARY | `Debug` | 6 | 0 |
 | `furnace_hmi_foundation` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_model` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_ui_strings` | STATIC_LIBRARY | `Debug` | 2 | 0 |
@@ -99,6 +99,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `furnace_hmi_controller_client_tests` | EXECUTABLE | `Debug` | 3 | 0 |
 | `furnace_hmi_dashboard_model_smoke` | EXECUTABLE | `Debug` | 1 | 0 |
 | `furnace_hmi_foundation_smoke` | EXECUTABLE | `Debug` | 1 | 0 |
+| `furnace_hmi_simulated_program_check_tests` | EXECUTABLE | `Debug` | 2 | 0 |
 | `furnace_hmi_theme_smoke` | EXECUTABLE | `Debug` | 1 | 0 |
 | `furnace_hmi_ui_strings_smoke` | EXECUTABLE | `Debug` | 1 | 0 |
 | `furnace_hmi_wire_conformance` | EXECUTABLE | `Debug` | 3 | 0 |
@@ -256,12 +257,15 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/client/include/furnace_hmi/controller_diagnostics.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/include/furnace_hmi/controller_library.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/include/furnace_hmi/controller_observation.h` | header | `app/hmi/client` | manual | tracked |
+| `app/hmi/client/include/furnace_hmi/controller_program_check.h` | header | `app/hmi/client` | manual | untracked |
 | `app/hmi/client/include/furnace_hmi/controller_run_records.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_client.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_dashboard.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_diagnostics.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_diagnostics.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_library.c` | source | `app/hmi/client` | manual | tracked |
+| `app/hmi/client/src/controller_program_check.c` | source | `app/hmi/client` | manual | untracked |
+| `app/hmi/client/src/controller_program_check.h` | header | `app/hmi/client` | manual | untracked |
 | `app/hmi/client/src/controller_run_records.c` | source | `app/hmi/client` | manual | tracked |
 | `app/hmi/client/src/controller_run_records.h` | header | `app/hmi/client` | manual | tracked |
 | `app/hmi/foundation/CMakeLists.txt` | build | `app/hmi/foundation` | manual | tracked |
@@ -271,6 +275,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/model/include/furnace_hmi/dashboard_model.h` | header | `app/hmi/model` | manual | tracked |
 | `app/hmi/model/include/furnace_hmi/diagnostics_model.h` | header | `app/hmi/model` | manual | tracked |
 | `app/hmi/model/include/furnace_hmi/hmi_state_availability.h` | header | `app/hmi/model` | manual | tracked |
+| `app/hmi/model/include/furnace_hmi/program_check_model.h` | header | `app/hmi/model` | manual | untracked |
 | `app/hmi/model/src/dashboard_model.c` | source | `app/hmi/model` | manual | tracked |
 | `app/hmi/presentation/dashboard/CMakeLists.txt` | build | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/dashboard/include/furnace_hmi/dashboard_view.h` | header | `app/hmi/presentation` | manual | tracked |
@@ -548,7 +553,9 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `simulator/desktop/src/main.c` | source | `simulator/desktop` | manual | tracked |
 | `simulator/semantic_controller/CMakeLists.txt` | build | `simulator/semantic_controller` | manual | tracked |
 | `simulator/semantic_controller/include/furnace_hmi/simulated_controller.h` | header | `simulator/semantic_controller` | manual | tracked |
+| `simulator/semantic_controller/include/furnace_hmi/simulated_program_check.h` | header | `simulator/semantic_controller` | manual | untracked |
 | `simulator/semantic_controller/src/simulated_controller.c` | source | `simulator/semantic_controller` | manual | tracked |
+| `simulator/semantic_controller/src/simulated_program_check.c` | source | `simulator/semantic_controller` | manual | untracked |
 | `simulator/ui_lab/CMakeLists.txt` | build | `simulator/ui_lab` | manual | tracked |
 | `simulator/ui_lab/data/device_service_catalogue.txt` | documentation | `simulator/ui_lab` | manual | tracked |
 | `simulator/ui_lab/src/device_catalogue_file.c` | source | `simulator/ui_lab` | manual | tracked |
@@ -568,6 +575,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `tests/host/CMakeLists.txt` | test | `tests/host` | manual | tracked |
 | `tests/host/dashboard_model_smoke.c` | test | `tests/host` | manual | tracked |
 | `tests/host/foundation_smoke.c` | test | `tests/host` | manual | tracked |
+| `tests/host/simulated_program_check_tests.c` | test | `tests/host` | manual | untracked |
 | `tests/host/theme_smoke.c` | test | `tests/host` | manual | tracked |
 | `tests/host/ui_strings_smoke.c` | test | `tests/host` | manual | tracked |
 | `tests/presentation/availability/CMakeLists.txt` | test | `tests/presentation` | manual | tracked |

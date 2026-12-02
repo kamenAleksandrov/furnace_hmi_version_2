@@ -12,6 +12,7 @@
 #include <furnace_hmi/controller_client.h>
 
 #include "controller_diagnostics.h"
+#include "controller_program_check.h"
 #include "controller_run_records.h"
 
 /* HELLO_ACK results and COMMAND_REJECTED reasons (controller interface). */
@@ -135,18 +136,24 @@ static void set_link(furnace_hmi_controller_client_t *c, furnace_hmi_link_state_
  * The port takes the whole frame or reports a shortfall. The Zephyr UART port
  * writes byte by byte and always takes everything, so there it never counts.
  */
-static void send_out(furnace_hmi_controller_client_t *c)
+/* Write what furnace_wire_tx_encode put in c->tx. */
+static void write_encoded(furnace_hmi_controller_client_t *c)
 {
     size_t written;
 
-    if (furnace_wire_tx_encode(&c->tx, &c->out) != FURNACE_WIRE_OK) {
-        return;
-    }
     written = c->config.port.write(c->config.port.context, c->tx.encoded, c->tx.encoded_len);
     if (written != c->tx.encoded_len) {
         saturating_increment(&c->observation.write_shortfalls);
     }
     c->last_send_ms = c->now_ms;
+}
+
+static void send_out(furnace_hmi_controller_client_t *c)
+{
+    if (furnace_wire_tx_encode(&c->tx, &c->out) != FURNACE_WIRE_OK) {
+        return;
+    }
+    write_encoded(c);
 }
 
 static void send_hello(furnace_hmi_controller_client_t *c)
@@ -1156,6 +1163,7 @@ static void discard_session_data(furnace_hmi_controller_client_t *c)
     library_discard(c);
     furnace_hmi_diagnostics_discard(&c->diagnostics);
     furnace_hmi_run_records_discard(&c->run_records);
+    furnace_hmi_program_check_discard(&c->checker);
     changed(c);
 }
 
@@ -1562,7 +1570,9 @@ static void on_command_rejected(furnace_hmi_controller_client_t *c,
     const bool library = (c->library_step != LIBRARY_IDLE) && (r->request_id == c->library_request_id);
     /* Likewise a refused diagnostic read. */
     const bool diagnostic = furnace_hmi_diagnostics_on_rejected(&c->diagnostics, r->request_id) ||
-                            furnace_hmi_run_records_on_rejected(&c->run_records, r->request_id);
+                            furnace_hmi_run_records_on_rejected(&c->run_records, r->request_id) ||
+                            furnace_hmi_program_check_on_rejected(&c->checker, r->request_id,
+                                                                  r->reason, c->now_ms);
     const bool command = command_rejected(c, r->request_id, r->msg_type, r->reason);
 
     if (settings) {
@@ -1930,6 +1940,9 @@ static void on_frame(furnace_hmi_controller_client_t *c, const struct furnace_wi
     case FURNACE_WIRE_MSG_RECORDING_RESULT:
         on_recording_result(c, &m->u.recording_result);
         break;
+    case FURNACE_WIRE_MSG_PROGRAM_CHECK_RESULT:
+        furnace_hmi_program_check_on_result(&c->checker, &m->u.program_check_result);
+        break;
     case FURNACE_WIRE_MSG_RUN_RECORD:
         c->client_session_confirmed = true;
         furnace_hmi_run_records_on_record(&c->run_records, &m->u.run_record);
@@ -2042,6 +2055,27 @@ static void run_records_time(furnace_hmi_controller_client_t *c)
     }
     furnace_hmi_run_records_sent(&c->run_records, env->request_id, c->now_ms);
     send_out(c);
+}
+
+/* The draft check that is due (WI-A06): one in flight at a time, as the controller holds one. */
+static void program_check_time(furnace_hmi_controller_client_t *c)
+{
+    const bool connected = (c->observation.link == FURNACE_HMI_LINK_CONNECTED);
+
+    if (!furnace_hmi_program_check_due(&c->checker, c->now_ms, connected, &c->out)) {
+        return;
+    }
+    if (!fill_envelope(c, &c->out.u.program_check.envelope)) {
+        return; /* a new client session is opening; asked again once connected */
+    }
+    /* A draft the wire refuses is never in flight: no answer could come (review F1). */
+    if (furnace_wire_tx_encode(&c->tx, &c->out) != FURNACE_WIRE_OK) {
+        furnace_hmi_program_check_unsendable(&c->checker);
+        return;
+    }
+    furnace_hmi_program_check_sent(&c->checker, c->out.u.program_check.envelope.request_id,
+                                   c->now_ms);
+    write_encoded(c);
 }
 
 /* ---- time ---------------------------------------------------------------------------------- */
@@ -2192,6 +2226,7 @@ void furnace_hmi_controller_client_poll(furnace_hmi_controller_client_t *client,
     settings_time(client);
     diagnostics_time(client);
     run_records_time(client);
+    program_check_time(client);
     update_availability(client);
 }
 
@@ -2266,6 +2301,24 @@ uint32_t furnace_hmi_controller_client_run_records_generation(
     const furnace_hmi_controller_client_t *client)
 {
     return client->run_records.generation;
+}
+
+uint32_t furnace_hmi_controller_client_check_program(furnace_hmi_controller_client_t *client,
+                                                     const furnace_hmi_program_draft_t *draft)
+{
+    return furnace_hmi_program_check_request(&client->checker, draft);
+}
+
+const furnace_hmi_program_check_t *furnace_hmi_controller_client_program_check(
+    const furnace_hmi_controller_client_t *client)
+{
+    return &client->checker.check;
+}
+
+uint32_t furnace_hmi_controller_client_program_check_generation(
+    const furnace_hmi_controller_client_t *client)
+{
+    return client->checker.generation;
 }
 
 const furnace_hmi_controller_observation_t *furnace_hmi_controller_client_observation(

@@ -124,6 +124,22 @@ else()
   target_compile_options(furnace_hmi_controller_client_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 add_test(NAME host.controller_client COMMAND furnace_hmi_controller_client_tests)
+
+# SIMULATION ONLY (WI-A06): the labs' simulated PROGRAM_CHECK against the controller's own cases.
+set(FURNACE_HMI_SEMANTIC_CONTROLLER_DIR "${FURNACE_HMI_REPOSITORY_ROOT}/simulator/semantic_controller")
+add_executable(furnace_hmi_simulated_program_check_tests
+  simulated_program_check_tests.c
+  "${FURNACE_HMI_SEMANTIC_CONTROLLER_DIR}/src/simulated_program_check.c"
+)
+target_include_directories(furnace_hmi_simulated_program_check_tests
+  PRIVATE "${FURNACE_HMI_SEMANTIC_CONTROLLER_DIR}/include")
+target_link_libraries(furnace_hmi_simulated_program_check_tests PRIVATE furnace_hmi::model)
+if(MSVC)
+  target_compile_options(furnace_hmi_simulated_program_check_tests PRIVATE /W4 /WX /permissive-)
+else()
+  target_compile_options(furnace_hmi_simulated_program_check_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+add_test(NAME host.simulated_program_check COMMAND furnace_hmi_simulated_program_check_tests)
 add_test(
   NAME tools.controller_wire_copy
   COMMAND "${Python3_EXECUTABLE}" "${FURNACE_HMI_REPOSITORY_ROOT}/tools/sync_controller_wire.py" --check

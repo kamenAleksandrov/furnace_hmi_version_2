@@ -780,6 +780,18 @@ static void io_msg_program_estimate_request(struct wire_io *io,
 	io_enum8(io, &m->basis, 1U, 2U);
 }
 
+static void io_msg_program_check(struct wire_io *io, struct furnace_wire_program_check *m)
+{
+	io_envelope(io, &m->envelope);
+	io_u8(io, &m->fill_stage);
+	io_u32(io, &m->fill_minutes);
+	io_utf8(io, m->name, 124U);
+	io_count(io, &m->stages_count, 18U);
+	for (uint8_t i = 0U; (i < m->stages_count) && !io->failed; i++) {
+		io_stage(io, &m->stages[i]);
+	}
+}
+
 static void io_msg_health_request(struct wire_io *io, struct furnace_wire_health_request *m)
 {
 	io_envelope(io, &m->envelope);
@@ -1149,6 +1161,32 @@ static void io_msg_program_estimate(struct wire_io *io, struct furnace_wire_prog
 	io_bool(io, &m->above_maximum);
 }
 
+static void io_msg_program_check_result(struct wire_io *io,
+					struct furnace_wire_program_check_result *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->result);
+	io_u8(io, &m->error_reason);
+	io_u8(io, &m->error_field);
+	io_u8(io, &m->error_stage);
+	io_i32(io, &m->planning_reference);
+	io_u32(io, &m->curing_estimate_s);
+	io_bool(io, &m->exceeds_recommended);
+	io_bool(io, &m->above_maximum);
+	io_u8(io, &m->fill_result);
+	io_i32(io, &m->fill_from);
+	io_count(io, &m->fill_options_count, 2U);
+	for (uint8_t i = 0U; (i < m->fill_options_count) && !io->failed; i++) {
+		io_i32(io, &m->fill_options[i].rate);
+		io_u32(io, &m->fill_options[i].stage_s);
+	}
+	io_count(io, &m->plan_count, 18U);
+	for (uint8_t i = 0U; (i < m->plan_count) && !io->failed; i++) {
+		io_u32(io, &m->plan[i].end_s);
+		io_i32(io, &m->plan[i].end_temperature);
+	}
+}
+
 static void io_msg_health(struct wire_io *io, struct furnace_wire_health *m)
 {
 	io_u32(io, &m->request_id);
@@ -1352,6 +1390,9 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 	case FURNACE_WIRE_MSG_PROGRAM_ESTIMATE_REQUEST:
 		io_msg_program_estimate_request(io, &m->u.program_estimate_request);
 		return true;
+	case FURNACE_WIRE_MSG_PROGRAM_CHECK:
+		io_msg_program_check(io, &m->u.program_check);
+		return true;
 	case FURNACE_WIRE_MSG_HEALTH_REQUEST:
 		io_msg_health_request(io, &m->u.health_request);
 		return true;
@@ -1453,6 +1494,9 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 		return true;
 	case FURNACE_WIRE_MSG_PROGRAM_ESTIMATE:
 		io_msg_program_estimate(io, &m->u.program_estimate);
+		return true;
+	case FURNACE_WIRE_MSG_PROGRAM_CHECK_RESULT:
+		io_msg_program_check_result(io, &m->u.program_check_result);
 		return true;
 	case FURNACE_WIRE_MSG_HEALTH:
 		io_msg_health(io, &m->u.health);

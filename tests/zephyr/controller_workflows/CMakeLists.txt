@@ -15,6 +15,7 @@ target_sources(app PRIVATE
   "${FURNACE_HMI_ROOT}/app/hmi/client/src/controller_dashboard.c"
   "${FURNACE_HMI_ROOT}/app/hmi/client/src/controller_diagnostics.c"
   "${FURNACE_HMI_ROOT}/app/hmi/client/src/controller_run_records.c"
+  "${FURNACE_HMI_ROOT}/app/hmi/client/src/controller_program_check.c"
   "${FURNACE_HMI_ROOT}/app/hmi/client/src/controller_library.c"
   "${FURNACE_HMI_ROOT}/app/hmi/model/src/dashboard_model.c"
   "${FURNACE_HMI_WIRE_DIR}/src/crc32.c"

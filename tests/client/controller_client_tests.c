@@ -109,6 +109,9 @@ typedef struct {
     uint8_t rec_count;
     uint8_t run_result;
     uint8_t busy_runs;
+    /* WI-A06: PROGRAM_CHECK, which the client sends when the editor asks: the newest. */
+    size_t checks_sent;
+    struct furnace_wire_program_check last_check;
 } fixture_t;
 
 static fixture_t fx;
@@ -208,6 +211,10 @@ static void drain_client(void)
                 fx.last_run_trace = fx.in.u.run_trace_request;
                 fx.last_run_type = frame.msg_type;
                 fx.runs_sent++;
+                break;
+            case FURNACE_WIRE_MSG_PROGRAM_CHECK:
+                fx.last_check = fx.in.u.program_check;
+                fx.checks_sent++;
                 break;
             default:
                 if (!fx.commands_allowed) {
@@ -4203,9 +4210,337 @@ static void reads_in_flight_across_a_new_session(void)
     end();
 }
 
+/* ---- WI-A06: the controller's check of an unsaved draft (PROGRAM_CHECK) ------------------- */
+
+#define REJECT_QUEUE_FULL 5U
+#define REJECT_NOT_CONFIGURED 8U
+
+static const furnace_hmi_program_check_t *check(void)
+{
+    return furnace_hmi_controller_client_program_check(&fx.client);
+}
+
+/* A two-stage draft: Heating to target at rate, then a Hold; fill as given. */
+static furnace_hmi_program_draft_t draft_of(int32_t target, int32_t rate, uint8_t fill_stage,
+                                            uint32_t fill_minutes)
+{
+    furnace_hmi_program_draft_t d;
+
+    (void)memset(&d, 0, sizeof(d));
+    (void)memcpy(d.name, "Cure A", sizeof("Cure A"));
+    d.stage_count = 2U;
+    d.stages[0] = (furnace_hmi_program_check_stage_t){.kind = 1U,
+                                                      .target_decicelsius = target,
+                                                      .rate_decicelsius_per_min = rate};
+    d.stages[1] = (furnace_hmi_program_check_stage_t){.kind = 2U,
+                                                      .target_decicelsius = target,
+                                                      .duration_minutes = 90U};
+    d.fill_stage = fill_stage;
+    d.fill_minutes = fill_minutes;
+    return d;
+}
+
+/* PROGRAM_CHECK_RESULT: valid, plan from 230 to the draft's target, a NEAREST fill of two. */
+static void send_check_result(uint32_t request_id, int32_t target)
+{
+    struct furnace_wire_program_check_result *r = &fx.out.u.program_check_result;
+
+    start_out(FURNACE_WIRE_MSG_PROGRAM_CHECK_RESULT);
+    r->request_id = request_id;
+    r->result = 0U;
+    r->error_stage = 0xFFU;
+    r->planning_reference = 230;
+    r->curing_estimate_s = 9000U;
+    r->exceeds_recommended = true;
+    r->fill_result = 2U;
+    r->fill_from = 230;
+    r->fill_options_count = 2U;
+    r->fill_options[0] = (struct furnace_wire_rate_option){.rate = 7, .stage_s = 3300U};
+    r->fill_options[1] = (struct furnace_wire_rate_option){.rate = 6, .stage_s = 3600U};
+    r->plan_count = 2U;
+    r->plan[0] = (struct furnace_wire_plan_point){.end_s = 3600U, .end_temperature = target};
+    r->plan[1] = (struct furnace_wire_plan_point){.end_s = 9000U, .end_temperature = target};
+    send_out();
+    advance(10U);
+}
+
+static void check_answered(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 0, 0U, 60U);
+    uint32_t number;
+    uint32_t generation;
+
+    begin_diagnostics("a draft checked and answered");
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_IDLE && !check()->answer_known,
+           "nothing asked at first");
+    number = furnace_hmi_controller_client_check_program(&fx.client, &d);
+    EXPECT(number != 0U && check()->asked == number &&
+               check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING,
+           "pending once asked");
+    advance(10U);
+    EXPECT(fx.checks_sent == 1U, "PROGRAM_CHECK sent");
+    EXPECT(strcmp(fx.last_check.name, "Cure A") == 0 && fx.last_check.stages_count == 2U &&
+               fx.last_check.stages[0].kind == 1U && fx.last_check.stages[0].target == 1200 &&
+               fx.last_check.stages[0].rate == 0 && fx.last_check.stages[1].kind == 2U &&
+               fx.last_check.stages[1].duration_minutes == 90U &&
+               fx.last_check.stages[1].target == 0 && fx.last_check.stages[1].rate == 0 &&
+               fx.last_check.fill_stage == 0U && fx.last_check.fill_minutes == 60U,
+           "the draft as given");
+    generation = furnace_hmi_controller_client_program_check_generation(&fx.client);
+    send_check_result(fx.last_check.envelope.request_id + 1U, 1200);
+    EXPECT(!check()->answer_known, "an answer to another request ignored");
+    send_check_result(fx.last_check.envelope.request_id, 1200);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_ANSWERED && check()->answer_known &&
+               check()->answer.number == number,
+           "answered");
+    EXPECT(furnace_hmi_controller_client_program_check_generation(&fx.client) != generation,
+           "generation changed");
+    EXPECT(check()->answer.valid && check()->answer.error_stage == 0xFFU &&
+               check()->answer.planning_reference_decicelsius == 230 &&
+               check()->answer.curing_estimate_s == 9000U && check()->answer.exceeds_recommended &&
+               !check()->answer.above_maximum,
+           "validity and estimate as received");
+    EXPECT(check()->answer.fill_result == FURNACE_HMI_PROGRAM_FILL_NEAREST &&
+               check()->answer.fill_from_decicelsius == 230 &&
+               check()->answer.fill_option_count == 2U &&
+               check()->answer.fill_options[0].rate_decicelsius_per_min == 7 &&
+               check()->answer.fill_options[1].stage_s == 3600U,
+           "fill as received");
+    EXPECT(check()->answer.plan_count == 2U && check()->answer.plan[0].end_s == 3600U &&
+               check()->answer.plan[1].end_decicelsius == 1200,
+           "plan as received");
+    keep_current(5000U);
+    EXPECT(fx.checks_sent == 1U, "an answered check is not sent again");
+    end();
+}
+
+static void newest_draft_wins(void)
+{
+    const furnace_hmi_program_draft_t a = draft_of(1000, 20, 0xFFU, 0U);
+    const furnace_hmi_program_draft_t b = draft_of(1100, 20, 0xFFU, 0U);
+    const furnace_hmi_program_draft_t c = draft_of(1300, 20, 0xFFU, 0U);
+    uint32_t first;
+    uint32_t newest;
+
+    begin_diagnostics("only the newest draft waits for the check in flight");
+    first = furnace_hmi_controller_client_check_program(&fx.client, &a);
+    advance(10U);
+    EXPECT(fx.checks_sent == 1U, "the first sent");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &b);
+    newest = furnace_hmi_controller_client_check_program(&fx.client, &c);
+    advance(10U);
+    EXPECT(fx.checks_sent == 1U, "one check in flight at a time");
+    EXPECT(check()->asked == newest && newest != first, "the newest asked");
+    send_check_result(fx.last_check.envelope.request_id, 1000);
+    EXPECT(check()->answer_known && check()->answer.number == first &&
+               check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING,
+           "the older answer kept, the newest still pending (stale)");
+    EXPECT(fx.checks_sent == 2U && fx.last_check.stages[0].target == 1300,
+           "then only the newest sent");
+    send_check_result(fx.last_check.envelope.request_id, 1300);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_ANSWERED &&
+               check()->answer.number == newest && check()->answer.plan[0].end_decicelsius == 1300,
+           "the newest answered");
+    end();
+}
+
+static void unanswered_check_sent_again(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+    uint32_t first_request;
+
+    begin_diagnostics("an unanswered check is sent again");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    first_request = fx.last_check.envelope.request_id;
+    keep_current(FURNACE_HMI_CLIENT_CHECK_TIMEOUT_MS - 200U);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING && fx.checks_sent == 1U,
+           "pending within the timeout");
+    keep_current(400U);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_UNANSWERED, "unanswered after it");
+    EXPECT(fx.checks_sent == 2U && fx.last_check.envelope.request_id != first_request,
+           "sent again under a new request");
+    send_check_result(first_request, 1200);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_UNANSWERED && !check()->answer_known,
+           "a late answer to the earlier request ignored");
+    send_check_result(fx.last_check.envelope.request_id, 1200);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_ANSWERED, "answered again");
+    end();
+}
+
+static void busy_check_retried(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+
+    begin_diagnostics("a check refused as QUEUE_FULL is sent again");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    send_rejected_command(fx.last_check.envelope.request_id, FURNACE_WIRE_MSG_PROGRAM_CHECK,
+                          REJECT_QUEUE_FULL);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING, "still pending");
+    keep_current(FURNACE_HMI_CLIENT_CHECK_BUSY_MS - 100U);
+    EXPECT(fx.checks_sent == 1U, "not before the busy wait");
+    keep_current(200U);
+    EXPECT(fx.checks_sent == 2U, "sent again after it");
+    end();
+}
+
+static void refused_check_not_sent_again(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+
+    begin_diagnostics("a refused check is not sent again until another draft");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    send_rejected_command(fx.last_check.envelope.request_id, FURNACE_WIRE_MSG_PROGRAM_CHECK,
+                          REJECT_NOT_CONFIGURED);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_REFUSED &&
+               check()->refusal == REJECT_NOT_CONFIGURED,
+           "refused with its reason");
+    keep_current(5000U);
+    EXPECT(fx.checks_sent == 1U, "not sent again");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    EXPECT(fx.checks_sent == 2U && check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING,
+           "a new draft is checked");
+    end();
+}
+
+/* Review F1: a draft the codec cannot encode is refused here, never left in flight unsent. */
+static void unsendable_draft_refused(void)
+{
+    furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+
+    begin_diagnostics("a draft that cannot be encoded is refused locally");
+    d.stages[1].kind = 7U;
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    keep_current(4000U);
+    EXPECT(fx.checks_sent == 0U, "nothing sent");
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_REFUSED &&
+               check()->refusal == FURNACE_HMI_PROGRAM_CHECK_UNSENDABLE,
+           "refused as unsendable, not unanswered");
+    d = draft_of(1200, 20, 0xFFU, 0U);
+    (void)memcpy(d.name, "A\xC0\x80", sizeof("A\xC0\x80")); /* not strict UTF-8 */
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    keep_current(400U);
+    EXPECT(fx.checks_sent == 0U && check()->state == FURNACE_HMI_PROGRAM_CHECK_REFUSED,
+           "a malformed name likewise");
+    end();
+}
+
+/* Review F2, F3: a session or duplicate refusal is a wait, not a refusal, and not a resend per poll. */
+static void session_refusal_waits(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+    const uint8_t reasons[] = {REJECT_STALE_SESSION, REJECT_DUPLICATE_REQUEST};
+
+    for (size_t i = 0U; i < sizeof(reasons); i++) {
+        begin_diagnostics(i == 0U ? "a session refusal waits" : "a duplicate refusal waits");
+        (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+        advance(10U);
+        send_rejected_command(fx.last_check.envelope.request_id, FURNACE_WIRE_MSG_PROGRAM_CHECK,
+                              reasons[i]);
+        keep_current(1000U);
+        EXPECT(check()->state != FURNACE_HMI_PROGRAM_CHECK_REFUSED, "not refused");
+        EXPECT(fx.checks_sent == 1U, "not sent again at once");
+        end();
+    }
+}
+
+/* Review F4: a controller that keeps refusing as QUEUE_FULL is not answering. */
+static void persistent_busy_unanswered(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+    size_t answered = 0U;
+
+    begin_diagnostics("a check kept QUEUE_FULL becomes unanswered");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    for (int i = 0; i < 40; i++) {
+        if (fx.checks_sent > answered) {
+            answered = fx.checks_sent;
+            send_rejected_command(fx.last_check.envelope.request_id, FURNACE_WIRE_MSG_PROGRAM_CHECK,
+                                  REJECT_QUEUE_FULL);
+        }
+        keep_current(100U);
+    }
+    EXPECT(answered >= 3U, "sent again after each wait");
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_UNANSWERED, "unanswered after the timeout");
+    end();
+}
+
+/* An older draft's refusal while a newer one waits: the newer is sent at once, not refused. */
+static void older_draft_refused_newer_sent(void)
+{
+    const furnace_hmi_program_draft_t a = draft_of(1000, 20, 0xFFU, 0U);
+    const furnace_hmi_program_draft_t b = draft_of(1100, 20, 0xFFU, 0U);
+
+    begin_diagnostics("an older draft refused while a newer one waits");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &a);
+    advance(10U);
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &b);
+    send_rejected_command(fx.last_check.envelope.request_id, FURNACE_WIRE_MSG_PROGRAM_CHECK,
+                          REJECT_NOT_CONFIGURED);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING, "the newer is still pending");
+    EXPECT(fx.checks_sent == 2U && fx.last_check.stages[0].target == 1100, "the newer sent at once");
+    end();
+}
+
+static void check_waits_for_a_current_link(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+
+    begin("a check waits for a current link");
+    (void)furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(500U);
+    EXPECT(fx.checks_sent == 0U && check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING,
+           "nothing sent before the link is current");
+    status_sequence = 10U;
+    synchronize(SESSION_A, status_sequence);
+    advance(10U);
+    EXPECT(fx.checks_sent == 1U, "sent once current");
+    end();
+}
+
+static void check_across_a_new_session(void)
+{
+    const furnace_hmi_program_draft_t d = draft_of(1200, 20, 0xFFU, 0U);
+    uint32_t number;
+
+    begin_diagnostics("a check across a new controller session");
+    number = furnace_hmi_controller_client_check_program(&fx.client, &d);
+    advance(10U);
+    send_check_result(fx.last_check.envelope.request_id, 1200);
+    EXPECT(check()->state == FURNACE_HMI_PROGRAM_CHECK_ANSWERED, "answered");
+    send_hello_ack(HELLO_OK, SESSION_B);
+    send_capabilities(0U, SESSION_B);
+    advance(10U);
+    EXPECT(!check()->answer_known && check()->asked == number &&
+               check()->state == FURNACE_HMI_PROGRAM_CHECK_PENDING,
+           "the old session's answer goes; the draft is checked again");
+    status_sequence = 20U;
+    send_status(status_sequence, 1234, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_B);
+    send_fault_list(obs()->snapshot_request_id, status_sequence, 0U, 0U, 0U);
+    send_snapshot_end(obs()->snapshot_request_id, status_sequence, 3U, 5U);
+    advance(10U);
+    EXPECT(fx.checks_sent == 2U, "sent in the new session");
+    end();
+}
+
 int controller_client_tests_run(void)
 {
     failures = 0;
+    check_answered();
+    newest_draft_wins();
+    unanswered_check_sent_again();
+    busy_check_retried();
+    refused_check_not_sent_again();
+    unsendable_draft_refused();
+    session_refusal_waits();
+    persistent_busy_unanswered();
+    older_draft_refused_newer_sent();
+    check_waits_for_a_current_link();
+    check_across_a_new_session();
     reads_asked_before_the_first_session();
     reads_in_flight_across_a_new_session();
     recording_read_on_request();
