@@ -1347,6 +1347,18 @@
     "UI_LAB_RUN_STAGE_ALREADY_REACHED": "Target already reached",
     "UI_LAB_RUN_STAGE_ABANDONED": "Abandoned",
     "UI_LAB_RUN_STAGE_RESULT_FORMAT": "Result %u",
-    "UI_LAB_RUN_NO_STAGES": "No stages were recorded."
+    "UI_LAB_RUN_NO_STAGES": "No stages were recorded.",
+    "UI_LAB_VALUE_PENDING": "…",
+    "UI_LAB_PROGRAM_CHECKING": "Checking with the controller…",
+    "UI_LAB_PROGRAM_CHECK_UNANSWERED": "Controller not answering: durations and estimate not checked.",
+    "UI_LAB_PROGRAM_CHECK_REFUSED": "The controller cannot check this program.",
+    "UI_LAB_PROGRAM_ESTIMATE_FORMAT": "Curing estimate: %s.",
+    "UI_LAB_PROGRAM_ESTIMATE_LONG_FORMAT": "Curing estimate: %s, longer than recommended.",
+    "UI_LAB_PROGRAM_ERROR_NAME_LONG_FORMAT": "Program name: at most %u characters.",
+    "UI_LAB_PROGRAM_ERROR_NAME_CHARACTERS": "Program name: a character the controller does not accept.",
+    "UI_LAB_PROGRAM_ERROR_NOT_ACCEPTED": "The controller does not accept this program.",
+    "UI_LAB_STAGE_FILL_NEAREST_FORMAT": "No rate gives exactly %ld min: %s °C/min gives %ld min.",
+    "UI_LAB_STAGE_FILL_NO_RISE": "This stage does not rise: its duration cannot be set.",
+    "UI_LAB_STAGE_FILL_UNAVAILABLE": "No rate within the limits gives this duration."
   }
 }

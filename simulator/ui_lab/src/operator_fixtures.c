@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <furnace_hmi/dashboard_model.h>
+#include <furnace_hmi/simulated_program_check.h>
 #include <furnace_hmi/ui_strings.h>
 
 #include "operator_fixtures.h"
@@ -173,6 +174,28 @@ static void log_build(furnace_hmi_operator_content_t *content)
     content->log_count = (uint16_t)count;
 }
 
+/* WI-A06: the simulated controller's answer to the editors' check, at once, with the limits and
+ * the planning reference the screens hold (they follow Settings). */
+static void check_program(void *context, const furnace_hmi_program_draft_t *draft,
+                          const furnace_hmi_operator_program_limits_t *limits,
+                          const furnace_hmi_operator_planning_reference_t *reference, uint32_t number,
+                          furnace_hmi_program_check_answer_t *answer)
+{
+    const furnace_hmi_sim_program_limits_t simulated = {
+        .max_stages = limits->max_stages,
+        .target_min_decicelsius = limits->target_min_c * 10,
+        .target_max_decicelsius = limits->target_max_c * 10,
+        .rate_min_decicelsius_per_min = limits->rate_min_tenths,
+        .rate_max_decicelsius_per_min = limits->rate_max_tenths,
+        .curing_max_minutes = limits->curing_max_minutes > 0 ? (uint32_t)limits->curing_max_minutes : 0U,
+        .recommended_curing_minutes =
+            limits->recommended_curing_minutes > 0 ? (uint32_t)limits->recommended_curing_minutes : 0U,
+    };
+
+    (void)context;
+    furnace_hmi_simulator_check_program(draft, &simulated, reference->decicelsius, number, answer);
+}
+
 void furnace_hmi_operator_fixture_content(
     furnace_hmi_operator_content_t *content,
     const furnace_hmi_operator_device_catalogue_t *device_catalogue
@@ -214,4 +237,5 @@ void furnace_hmi_operator_fixture_content(
     log_build(content);
     content->log_known = true;
     content->simulated_responses = true;
+    content->program_checker = check_program;
 }

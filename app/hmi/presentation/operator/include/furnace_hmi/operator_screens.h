@@ -9,6 +9,7 @@
 
 #include <furnace_hmi/dashboard_model.h>
 #include <furnace_hmi/diagnostics_model.h>
+#include <furnace_hmi/program_check_model.h>
 #include <lvgl.h>
 
 #ifdef __cplusplus
@@ -107,7 +108,6 @@ typedef struct {
     int32_t targets[FURNACE_HMI_OPERATOR_MAX_STAGES];
     int32_t rates[FURNACE_HMI_OPERATOR_MAX_STAGES];
     int32_t durations[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    int32_t starts[FURNACE_HMI_OPERATOR_MAX_STAGES];
     uint8_t kinds[FURNACE_HMI_OPERATOR_MAX_STAGES];
     bool cooling_rate_enabled[FURNACE_HMI_OPERATOR_MAX_STAGES];
     bool valid[FURNACE_HMI_OPERATOR_MAX_STAGES];
@@ -387,6 +387,15 @@ bool furnace_hmi_operator_program_limits_equal(const furnace_hmi_operator_progra
 bool furnace_hmi_operator_planning_reference_equal(const furnace_hmi_operator_planning_reference_t *a,
                                                    const furnace_hmi_operator_planning_reference_t *b);
 
+/**
+ * WI-A06: answer check `number` of `draft` at once, as the controller would with these limits
+ * and this planning reference (the labs' simulated controller; SIMULATION ONLY).
+ */
+typedef void (*furnace_hmi_operator_program_checker_t)(void *context, const furnace_hmi_program_draft_t *draft,
+                                                       const furnace_hmi_operator_program_limits_t *limits,
+                                                       const furnace_hmi_operator_planning_reference_t *reference,
+                                                       uint32_t number, furnace_hmi_program_check_answer_t *answer);
+
 /** The planning-reference change the operator asked for, and the controller's answer. */
 typedef enum {
     FURNACE_HMI_OPERATOR_SETTING_IDLE = 0,
@@ -444,6 +453,14 @@ typedef struct {
      * belong to later integration milestones (Phase 21 M21-5, M21-7).
      */
     bool simulated_responses;
+    /**
+     * WI-A06: a host that answers the controller's check of a draft at once (the labs' simulated
+     * controller, SIMULATION ONLY) sets this; the editors then never wait. Without it the host
+     * takes each draft with furnace_hmi_operator_screens_take_program_check() and gives the
+     * controller's answer with furnace_hmi_operator_screens_set_program_check().
+     */
+    furnace_hmi_operator_program_checker_t program_checker;
+    void *program_checker_context;
 } furnace_hmi_operator_content_t;
 
 /** Curing minutes of a program: the sum of its stages. */
@@ -564,6 +581,24 @@ bool furnace_hmi_operator_screens_take_recording_read(furnace_hmi_operator_scree
 bool furnace_hmi_operator_screens_set_run_records(furnace_hmi_operator_screens_t *explorer,
                                                   const furnace_hmi_controller_run_records_t *records,
                                                   const furnace_hmi_controller_run_record_t *record);
+
+/**
+ * WI-A06: true once after the editors' draft changed, with that draft; the host hands it to the
+ * controller's check (furnace_hmi_controller_client_check_program, or the Zephyr link). Not used
+ * when the content has a program_checker.
+ */
+bool furnace_hmi_operator_screens_take_program_check(furnace_hmi_operator_screens_t *explorer,
+                                                     furnace_hmi_program_draft_t *draft);
+
+/**
+ * WI-A06: the controller's check of the newest draft the host took. `current` is false while the
+ * host has not yet handed that draft over (its state and answer are then an older draft's). The
+ * editors show the answer's first error, estimate and Heating durations, and apply a rate fill;
+ * a pending or unanswered check keeps the editors usable and marks what they show as not yet
+ * checked. Only from the GUI context.
+ */
+bool furnace_hmi_operator_screens_set_program_check(furnace_hmi_operator_screens_t *explorer,
+                                                    const furnace_hmi_program_check_t *check, bool current);
 
 /** True once after Run history opened or Refresh; the host then lists the records (WI-H13). */
 bool furnace_hmi_operator_screens_take_run_records_read(furnace_hmi_operator_screens_t *explorer);
@@ -708,7 +743,6 @@ struct furnace_hmi_operator_screens {
     bool manual_light_on;
     uint8_t draft_stage_kind;
     bool draft_cooling_rate_enabled;
-    bool draft_heating_duration_drives_rate;
     /* A bounded, HMI-local edit session. These values are never sent to the
      * simulator/controller and are discarded unless the user explicitly saves
      * the whole session. */
@@ -732,7 +766,24 @@ struct furnace_hmi_operator_screens {
     lv_obj_t *stage_dialog;
     furnace_hmi_operator_page_t stage_editor_origin;
     bool stage_session_open;
-    int32_t stage_starts[FURNACE_HMI_OPERATOR_MAX_STAGES];
+    /*
+     * WI-A06: the controller's check of the editors' draft. A Heating stage's duration is the
+     * controller's plan (OPERATOR_MINUTES_UNKNOWN until one came); a typed one asks for a rate
+     * fill (fill_stage, FURNACE_HMI_PROGRAM_CHECK_NO_FILL for none) and the note says what came
+     * of it. `check_untaken` holds a draft the host has not taken yet; `check_current` says the
+     * check is of the newest draft.
+     */
+    furnace_hmi_operator_program_checker_t program_checker;
+    void *program_checker_context;
+    furnace_hmi_program_draft_t check_draft;
+    bool check_draft_valid;
+    bool check_untaken;
+    bool check_current;
+    uint32_t check_number;
+    furnace_hmi_program_check_t check;
+    uint8_t fill_stage;
+    uint32_t fill_minutes;
+    char fill_note[112];
     furnace_hmi_operator_stage_set_t stage_backup;
     furnace_hmi_operator_stage_set_t stage_baseline;
     char program_editor_name[FURNACE_HMI_OPERATOR_PROGRAM_NAME_CAPACITY];

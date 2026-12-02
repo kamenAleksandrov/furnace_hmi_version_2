@@ -42,6 +42,11 @@ typedef struct furnace_hmi_gui_host {
     furnace_hmi_controller_run_records_t run_records;
     furnace_hmi_controller_run_record_t run_record;
     uint32_t run_records_seen;
+    /* WI-A06: the controller's check of the editors' newest draft, the number the link gave that
+     * draft, and the newest check taken from the link. */
+    furnace_hmi_program_check_t program_check;
+    uint32_t check_draft;
+    uint32_t program_check_seen;
     /* M21-7d: the controller's program limits and planning reference as the screens use them. */
     furnace_hmi_operator_program_limits_t limits;
     furnace_hmi_operator_planning_reference_t reference;

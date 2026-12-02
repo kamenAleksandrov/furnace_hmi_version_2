@@ -18,6 +18,8 @@ target_sources(app PRIVATE
   src/main.c
   "${FURNACE_HMI_CHECKS_DIR}/src/operator_content_checks.c"
   "${FURNACE_HMI_CHECKS_DIR}/src/screen_probe.c"
+  # SIMULATION ONLY (WI-A06): the checks answer the editors' check as the controller does.
+  "${FURNACE_HMI_ROOT}/simulator/semantic_controller/src/simulated_program_check.c"
   "${FURNACE_HMI_PRESENTATION_DIR}/operator/src/operator_diagnostics.c"
   "${FURNACE_HMI_PRESENTATION_DIR}/operator/src/operator_screens.c"
   "${FURNACE_HMI_PRESENTATION_DIR}/operator/src/operator_theme.c"
@@ -34,6 +36,7 @@ target_sources(app PRIVATE
 
 target_include_directories(app PRIVATE
   "${FURNACE_HMI_CHECKS_DIR}/include"
+  "${FURNACE_HMI_ROOT}/simulator/semantic_controller/include"
   "${FURNACE_HMI_PRESENTATION_DIR}/operator/include"
   "${FURNACE_HMI_PRESENTATION_DIR}/fonts/include"
   "${FURNACE_HMI_PRESENTATION_DIR}/icons/include"
