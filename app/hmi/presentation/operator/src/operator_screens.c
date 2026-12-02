@@ -492,6 +492,7 @@ static bool rebuild_page_keeping_modal(furnace_hmi_operator_screens_t *explorer)
 static void manual_within_limits(furnace_hmi_operator_screens_t *explorer);
 
 static void program_check_reset(furnace_hmi_operator_screens_t *explorer);
+static void drop_fill(furnace_hmi_operator_screens_t *explorer);
 
 static void clear_staged_session(furnace_hmi_operator_screens_t *explorer)
 {
@@ -527,6 +528,9 @@ static void store_selected_stage_draft(furnace_hmi_operator_screens_t *explorer)
 static void load_stage_draft(furnace_hmi_operator_screens_t *explorer, uint8_t index)
 {
     const operator_stage_fixture_t stage = program_stage(explorer, index);
+    if (index != explorer->selected_stage) {
+        drop_fill(explorer); /* WI-A06: a fill and its note are the stage's that asked (review D1, D4) */
+    }
     explorer->selected_stage = index;
     if (explorer->staged_valid[index]) {
         explorer->draft_target_c = explorer->staged_targets[index];
@@ -835,6 +839,7 @@ static void stage_session_move(furnace_hmi_operator_screens_t *explorer, size_t 
         to = count - 1U;
     }
     if (to != from) {
+        drop_fill(explorer); /* WI-A06: the stages move under a fill's index (review D1) */
         const operator_stage_slot_t moving = stage_slot_get(explorer, from);
         if (from < to) {
             for (size_t index = from; index < to; ++index) {
@@ -880,6 +885,7 @@ static void stage_session_add_after(furnace_hmi_operator_screens_t *explorer)
     slot.valid = true;
     stage_slot_set(explorer, at, &slot);
     explorer->staged_stage_count = (uint8_t)(count + 1U);
+    drop_fill(explorer); /* WI-A06: the stages after it move under a fill's index (review D1) */
     explorer->selected_stage = (uint8_t)at;
     stage_session_reflow(explorer);
     load_stage_draft(explorer, explorer->selected_stage);
@@ -892,6 +898,7 @@ static void stage_session_delete(furnace_hmi_operator_screens_t *explorer)
     if (count < 2U || explorer->selected_stage >= count) {
         return;
     }
+    drop_fill(explorer); /* WI-A06: another stage takes this place (review D1) */
     for (size_t index = explorer->selected_stage; index + 1U < count; ++index) {
         const operator_stage_slot_t slot = stage_slot_get(explorer, index + 1U);
         stage_slot_set(explorer, index, &slot);
@@ -1138,6 +1145,15 @@ static void request_fill(furnace_hmi_operator_screens_t *explorer, int32_t minut
     explorer->fill_note[0] = '\0';
 }
 
+/* A fill not yet answered, and the note of one, go when the operator changes the stages: the
+ * answer would otherwise overwrite what the operator chose, or land on another stage. */
+static void drop_fill(furnace_hmi_operator_screens_t *explorer)
+{
+    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
+    explorer->fill_minutes = 0U;
+    explorer->fill_note[0] = '\0';
+}
+
 /* Forget the check of a draft no longer edited. */
 static void program_check_reset(furnace_hmi_operator_screens_t *explorer)
 {
@@ -1298,6 +1314,12 @@ static void close_stage_session(furnace_hmi_operator_screens_t *explorer, bool k
     clear_modal(explorer);
     if (keep) {
         stage_session_sync(explorer);
+        /* A fill not yet answered goes with the dialog (WI-A06); the stage keeps its rate, and the
+         * duration typed is not its planned one (review D3). */
+        if (explorer->fill_stage < FURNACE_HMI_OPERATOR_MAX_STAGES && explorer->staged_valid[explorer->fill_stage] &&
+            explorer->staged_kinds[explorer->fill_stage] != OPERATOR_DRAFT_STAGE_HOLD) {
+            explorer->staged_durations[explorer->fill_stage] = OPERATOR_MINUTES_UNKNOWN;
+        }
         if (explorer->program_editor_active && stage_set_changed(explorer, &explorer->stage_baseline)) {
             explorer->program_editor_dirty = true;
         }
@@ -1305,11 +1327,12 @@ static void close_stage_session(furnace_hmi_operator_screens_t *explorer, bool k
     else {
         stage_set_restore(explorer, &explorer->stage_backup);
     }
-    /* A fill not yet answered goes with the dialog (WI-A06); the stage keeps its rate. */
-    explorer->fill_stage = FURNACE_HMI_PROGRAM_CHECK_NO_FILL;
-    explorer->fill_minutes = 0U;
-    explorer->fill_note[0] = '\0';
+    drop_fill(explorer);
     explorer->stage_session_open = false;
+    if (!explorer->program_editor_active) {
+        /* No draft is edited any more: a late answer is of nothing shown (review D2). */
+        program_check_reset(explorer);
+    }
     explorer->page = explorer->stage_editor_origin;
     (void)rebuild_page(explorer);
 }
@@ -3588,12 +3611,12 @@ static void keyboard_apply_value(furnace_hmi_operator_screens_t *explorer)
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_TARGET) {
         explorer->draft_target_c = numeric_value;
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_RATE) {
         explorer->draft_rate_tenths_c_per_minute = explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_COOL
             ? -numeric_value : numeric_value;
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION) {
         /* A Hold's duration is the operator's; a Heating one asks the controller for its rate. */
@@ -14256,23 +14279,23 @@ static void apply_action(
         break;
     case OPERATOR_ACTION_DECREMENT_TARGET:
         if (explorer->draft_target_c > OPERATOR_TARGET_MIN_C(explorer)) { explorer->draft_target_c -= 1; }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_INCREMENT_TARGET:
         if (explorer->draft_target_c < OPERATOR_TARGET_MAX_C(explorer)) { explorer->draft_target_c += 1; }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_DECREMENT_RATE:
         if (explorer->draft_rate_tenths_c_per_minute > -OPERATOR_RATE_MAX(explorer) && explorer->draft_rate_tenths_c_per_minute != 1 &&
             !(explorer->draft_rate_tenths_c_per_minute > 0 && explorer->draft_rate_tenths_c_per_minute <= OPERATOR_RATE_MIN(explorer))) { explorer->draft_rate_tenths_c_per_minute -= 1; }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_INCREMENT_RATE:
         if (explorer->draft_rate_tenths_c_per_minute < OPERATOR_RATE_MAX(explorer) && explorer->draft_rate_tenths_c_per_minute != -1) { explorer->draft_rate_tenths_c_per_minute += 1; }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_DECREMENT_DURATION:
@@ -14299,7 +14322,7 @@ static void apply_action(
         if (explorer->draft_rate_tenths_c_per_minute <= 0) {
             explorer->draft_rate_tenths_c_per_minute = 10;
         }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_SET_DRAFT_HOLD:
@@ -14311,7 +14334,7 @@ static void apply_action(
         if (explorer->draft_duration_minutes < 1) {
             explorer->draft_duration_minutes = 1; /* a Hold's duration is the operator's */
         }
-        explorer->fill_note[0] = '\0';
+        drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_SET_DRAFT_COOL:
@@ -15408,7 +15431,9 @@ bool furnace_hmi_operator_screens_set_program_check(furnace_hmi_operator_screens
     }
     explorer->check = *check;
     explorer->check_current = current;
-    (void)apply_check(explorer); /* a fill changes the draft: the redraw checks it again */
+    if (editing_draft_shown(explorer)) {
+        (void)apply_check(explorer); /* a fill changes the draft: the redraw checks it again */
+    }
     if (editing_draft_shown(explorer) && (explorer->page == FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
                                           explorer->page == FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR)) {
         return rebuild_page_keeping_modal(explorer);

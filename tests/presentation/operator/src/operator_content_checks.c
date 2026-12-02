@@ -3431,6 +3431,23 @@ static int program_check_checks(const char **failure)
         furnace_hmi_probe_label_with_text(screens.stage_dialog, "10") == NULL) {
         return failed(failure, "Of two equally close rates the slower is not applied.", 1078);
     }
+    /* A fill still unanswered goes when the operator then sets the rate (review D1): the rate the
+     * operator chose is the one checked, never overwritten by the later answer. */
+    if (!stage_field_entry("10", "20") || !furnace_hmi_operator_screens_take_program_check(&screens, &draft) ||
+        draft.fill_stage != 0U || !stage_field_entry("0.4", "1") ||
+        !furnace_hmi_operator_screens_take_program_check(&screens, &draft) ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL || draft.stages[0].rate_decicelsius_per_min != 10) {
+        return failed(failure, "A rate set after a typed duration is overwritten by the fill.", 1079);
+    }
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = ++checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !answer_checks() ||
+        furnace_hmi_probe_label_with_text(screens.stage_dialog, "1") == NULL) {
+        return failed(failure, "The operator's rate is not kept.", 1080);
+    }
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
     furnace_hmi_probe_settle();
