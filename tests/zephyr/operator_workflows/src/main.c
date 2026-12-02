@@ -834,27 +834,49 @@ ZTEST(operator_workflows, test_4_quality_decision_and_continue)
 
 /* ---- W7 Faults ---- */
 
-static bool manual_faulted(void)
+/*
+ * A measurement loss pauses the session first (SENS-10, WI-E13): Manual shows it
+ * paused, nothing latched, with the assistance countdown (WI-E15) and Stop offered.
+ */
+static bool manual_loss_paused(void)
 {
-    return OBS.run_state == RUN_FAULTED && OBS.run_id == expected_run &&
-           furnace_hmi_probe_enabled(manual(SCREENS.manual_stop_button)) &&
-           !furnace_hmi_probe_enabled(manual(SCREENS.manual_pause_button));
+    return manual_paused() && OBS.latched_class == 0U && OBS.assistance_remaining_s > 0U &&
+           SCREENS.pause_notice != NULL && !lv_obj_has_flag(SCREENS.pause_notice, LV_OBJ_FLAG_HIDDEN) &&
+           furnace_hmi_probe_enabled(manual(SCREENS.manual_stop_button));
 }
 
 ZTEST(operator_workflows, test_5_sensor_fault)
 {
     manual_start();
     scenario("sensor not_finite");
-    zassert_true(wait_for(manual_faulted, WAIT_MS), "not faulted with Stop only: state %u",
+    zassert_true(wait_for(manual_loss_paused, WAIT_MS),
+                 "no measurement-loss pause with its countdown: state %u latched %u assistance %u",
+                 OBS.run_state, OBS.latched_class, OBS.assistance_remaining_s);
+    close_alert();
+    scenario("sensor measurement");
+    /*
+     * The operator resumes once the measurement is qualified again (START-17): a
+     * refused Resume is shown ("Not accepted"), the operator closes it and taps
+     * again a second later.
+     */
+    for (int taps = 0; taps < 10 && !same_manual_running(); taps++) {
+        close_alert();
+        if (SCREENS.modal != NULL) {
+            tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE), "Close the refusal");
+        }
+        tap(manual(SCREENS.manual_pause_button), "Resume");
+        (void)wait_for(same_manual_running, 1000U);
+    }
+    zassert_true(same_manual_running(), "not resumed after the measurement returned: state %u",
                  OBS.run_state);
     close_alert();
-    tap(faults_button(), "Faults");
-    zassert_true(modal_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_1)), "the sensor fault is not listed");
-    tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE), "Close");
+    zassert_true(SCREENS.modal == NULL, "a dialog '%s' stays open after Resume",
+                 first_text(SCREENS.modal));
+    zassert_true(lv_obj_has_flag(SCREENS.pause_notice, LV_OBJ_FLAG_HIDDEN),
+                 "the countdown stays after Resume");
     manual_stop_and_exit();
-    scenario("sensor measurement");
-    /* The sensor fault is latched: one Acknowledge and one Recover at least. */
-    answer_faults(1U, 1U);
+    /* The latch after the assistance time is the firmware's host tests'; nothing latched here. */
+    answer_faults(0U, 0U);
 }
 
 /* ---- W10 Link loss and reconnection during a session ---- */

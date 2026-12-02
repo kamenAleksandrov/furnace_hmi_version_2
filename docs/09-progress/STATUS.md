@@ -1,5 +1,19 @@
 # Project status
 
+**Fact (2026-12-02, end-to-end workflows for furnace WI-E13):** the client and operator workflows follow the controller's measurement-loss pause (furnace SENS-10, WI-E13, firmware #80). Before this, the full client suite failed from test_b on and operator W5 failed against the firmware stack.
+- **Client `test_b_sensor_fault_and_recovery`:**
+  - A lost sensor pauses the Manual session: no heating requested, nothing latched, the assistance time counting.
+  - Resume is refused (`RESUME_BLOCKED`) while the measurement is lost, and accepted once it is qualified again.
+- **Operator W5 (`test_5_sensor_fault`):**
+  - Manual shows the session paused with the assistance countdown.
+  - After the measurement returns, the operator closes "Not accepted" and taps Resume again until it is accepted; the countdown is then hidden.
+- **Not covered here:** the latch when the 5 min assistance time runs out is covered by the firmware's host tests.
+- **Client `test_i_run_records` renamed `test_cd_run_records`:** Ztest runs the tests by name, and it starts a session, which test_d's protective-trip latch refuses for the rest of the controller session.
+- **Results:**
+  - Against firmware `link_pty` from #95 (8523867): client suite 14/14 and operator suite 8/8.
+  - Twister: the operator, controller link and workflow suites build and pass.
+- **Noted:** during a measurement-loss pause the controller reports `heating_inhibited` false and no inhibit fault IDs; no heating is requested.
+
 **Fact (2026-12-02, furnace WI-A06 editing helpers, slice 2 of 2, draft):** the editors show the controller's check of the draft instead of computing it (owner decisions 2026-12-02). Stacked on slice 1 (#38).
 - **Editors:** the program editor and the stage dialog hand the draft they draw to the check whenever it changes (`program_check_refresh` in `rebuild_page`). The first error, the curing estimate ("Curing estimate: 1 h 37 min.", or longer than recommended) and the Heating durations come from the newest answer. Heating durations are the plan's (`…` until one came). Hold durations stay the operator's. The field ranges from `CAPABILITIES` stay for the keypads and steppers.
 - **States:** while the newest draft is not yet answered the editors say "Checking with the controller…"; unanswered and refused say so. Editing goes on and Save stays offered (HMI-A06-SAVE-WHILE-CHECKING); Save is refused only for the newest answer's error. An older draft's answer is not shown as current.
