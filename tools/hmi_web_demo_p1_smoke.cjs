@@ -292,6 +292,9 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('document.querySelectorAll(\'#touch-keyboard .keyboard-row\')[0].textContent'), '1234567890');
     assert.strictEqual(await evaluate('document.querySelectorAll(\'#touch-keyboard .keyboard-row\').length'), 4);
     assert.strictEqual(await evaluate('[...document.querySelectorAll(\'#touch-keyboard button\')].some(key => key.textContent === \'#+=\' || key.textContent === \'Symbols\')'), false);
+    /* WI-H10: the Cyrillic layout is a configuration, off by default: no switch key. */
+    assert.strictEqual(await evaluate('CYRILLIC_KEYBOARD'), false);
+    assert.strictEqual(await evaluate('document.querySelectorAll(\'#touch-keyboard .layout-key\').length'), 0);
     await evaluate('[...document.querySelectorAll(\'#touch-keyboard button\')].find(key => key.textContent === \'1\').click()');
     await evaluate('[...document.querySelectorAll(\'#touch-keyboard button\')].find(key => key.textContent === \'q\').click()');
     await evaluate('[...document.querySelectorAll(\'#touch-keyboard .keyboard-row\')[3].querySelectorAll(\'button\')][0].click()');
@@ -618,7 +621,59 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('document.getElementById(\'demo-shell\').classList.contains(\'drawer-open\')'), false);
     assert.strictEqual(exceptions.length, 0, JSON.stringify(exceptions));
     console.log('PASS: HTML demo viewport, control panel, playback, scenarios and controller alerts, keyboard, dialog, theme switch, pseudo language, mobile fit, fullscreen side menu and exception checks.');
-}).catch(error => {
+}).then(cyrillicKeyboardCheck).catch(error => {
   console.error(error.stack || error);
   process.exitCode = 1;
 });
+
+// WI-H10: with the configuration on (the page opened with ?cyrillic-keyboard=1) the keyboard
+// has a layout key; the Cyrillic (BDS) layout types and shows a Cyrillic name.
+function cyrillicKeyboardCheck() {
+  return withDemoPage({profile: 'p1-browser-profile-cyrillic', debugPort: 9245, query: '?cyrillic-keyboard=1'}, async ({evaluate, waitFor, exceptions}) => {
+    assert.strictEqual(await evaluate('CYRILLIC_KEYBOARD'), true);
+    await evaluate('skipDemoIntro()');
+    await waitFor('!document.getElementById("demo-intro")');
+    await evaluate('document.getElementById(\'try-text-keyboard\').click()');
+    await waitFor('!document.getElementById(\'touch-keyboard\').hidden');
+    const rows = 'Array.from(document.querySelectorAll(\'#touch-keyboard .keyboard-row\')).map(row => row.textContent)';
+    assert.strictEqual(await evaluate('document.querySelectorAll(\'#touch-keyboard .layout-key\').length'), 1);
+    assert.strictEqual(await evaluate('document.querySelector(\'#touch-keyboard .layout-key\').textContent'), 'АБВ');
+    assert.strictEqual(await evaluate(rows + '[1]'), 'qwertyuiop');
+    await evaluate('document.querySelector(\'#touch-keyboard .layout-key\').click()');
+    assert.strictEqual(await evaluate('document.querySelector(\'#touch-keyboard .layout-key\').textContent'), 'ABC');
+    assert.deepStrictEqual(await evaluate(rows + '.slice(0, 3)'),
+        ['1234567890-', 'уеишщксдзц', 'ьяаожгтнвмч']);
+    assert.strictEqual(await evaluate(rows + '[3].replace(/Caps|Delete/g, \'\')'), 'ѝюйъэфхпрлб');
+    // Clear, then type "Българскиѝ Ѝ" (Caps before each capital; the space key is the one that is blank).
+    await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'Clear\').click()');
+    const typed = ['Б', 'ъ', 'л', 'г', 'а', 'р', 'с', 'к', 'и', 'ѝ', 'Ѝ'];
+    for (const character of typed) {
+        if (character === 'Б' || character === 'Ѝ') await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'Caps\').click()');
+        await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === ' + JSON.stringify(character) + ').click()');
+        await sleep(30);
+    }
+    const name = typed.join('');
+    assert.strictEqual(await evaluate('document.getElementById(\'keyboard-input\').value'), name);
+    assert.strictEqual(await evaluate('document.getElementById(\'keyboard-count\').textContent'), '11 / 31');
+    // The page draws Cyrillic with its own face: Tomorrow HMI with the Tektur fallback.
+    assert.strictEqual(await evaluate('document.fonts.load(\'500 16px "Tomorrow HMI"\', ' + JSON.stringify(name) + ').then(faces => faces.length > 0 && document.fonts.check(\'500 16px "Tomorrow HMI"\', ' + JSON.stringify(name) + '))'), true);
+    // 31 characters fit and the 32nd does not.
+    await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'Clear\').click()');
+    for (let count = 0; count < 33; count += 1) await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'у\').click()');
+    assert.strictEqual(await evaluate('Array.from(document.getElementById(\'keyboard-input\').value).length'), 31);
+    assert.strictEqual(await evaluate('document.getElementById(\'keyboard-count\').textContent'), '31 / 31');
+    // Back to Latin; Apply shows the name typed.
+    await evaluate('document.querySelector(\'#touch-keyboard .layout-key\').click()');
+    assert.strictEqual(await evaluate(rows + '[1]'), 'qwertyuiop');
+    await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'Clear\').click()');
+    await evaluate('document.querySelector(\'#touch-keyboard .layout-key\').click()');
+    for (const character of typed.slice(0, 3)) {
+        if (character === 'Б') await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === \'Caps\').click()');
+        await evaluate('Array.from(document.querySelectorAll(\'#touch-keyboard button\')).find(key => key.textContent === ' + JSON.stringify(character) + ').click()');
+    }
+    await evaluate('document.getElementById(\'keyboard-apply\').click()');
+    assert.strictEqual(await evaluate('document.getElementById(\'message-text\').textContent'), typed.slice(0, 3).join(''));
+    assert.strictEqual(exceptions.length, 0, JSON.stringify(exceptions));
+    console.log('PASS: HTML demo Cyrillic keyboard (layout key, BDS rows, typing, 31 characters, Latin return) with the configuration on');
+  });
+}

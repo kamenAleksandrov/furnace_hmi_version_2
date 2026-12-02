@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Furnace HMI"
+
+config FURNACE_HMI_CYRILLIC_KEYBOARD
+	bool "Cyrillic (BDS) layout on the text keyboard"
+	help
+	  Adds a layout-switch key to the touch keyboard that changes between
+	  the Latin layout and the Cyrillic layout of Bulgarian BDS 5237:2006,
+	  so that program names can be typed in Cyrillic. This is a build or
+	  commissioning configuration set by the owner, not an operator setting.
+	  When off (the default), the keyboard is the Latin one and no switch
+	  key appears. Display of Cyrillic text does not depend on this option.
+
+source "Kconfig.zephyr"

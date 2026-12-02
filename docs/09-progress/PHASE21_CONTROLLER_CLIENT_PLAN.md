@@ -237,6 +237,40 @@ Neither shows that an operator's tap reaches the controller and that its answer 
 
 Recurrence summaries beyond these counts stay as recorded for M3.
 
+### WI-H10: Cyrillic program names (font and keyboard)
+
+Draft, stacked on the wire 0.17 sync. **Owner decisions (2026-11-30, firmware `prompts/51`),**
+recorded in [ADR-0012](../07-decisions/0012-theme-and-language-catalogues.md):
+- **Font:** Cyrillic from Tektur as a fallback of each Tomorrow HMI font, cap height matched
+  (size x 737/700), "no credits" on the device, the OFL text kept beside the font sources.
+- **Keyboard:** the Bulgarian BDS layout behind a configuration toggle, off by default, owner or
+  commissioning configuration (Kconfig `CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD`; a CMake option of
+  the same name; a constant in the web demo). Not an operator setting.
+
+**Delivered:** `build_fonts.py --import-tektur` and the generated Tektur fonts and fallbacks; the
+WOFF2 faces with `unicode-range` in the web demo; catalogue strings for the BDS rows (Q row
+`уеишщксдзц`, A row `ьяаожгтнвмч`, Z row `ѝюйъэфхпрлб` with the extra key first, upper case with
+`Ѝ`) and the layout key "АБВ"/"ABC"; the layout key between Clear and Space only when enabled.
+Kept from the Latin layout: the number row and the hyphen (at the end of the number row, where BDS
+has it), Caps, Delete, Space, arrows. Left out: the other BDS punctuation (comma, full stop, quotes,
+section sign...), which program names do not need.
+**Deviation to review:** xkb gives the key `<AC01>` shifted `ѝ`; the layout uses `Ь` there (its upper
+case) and `Ѝ` only on the extra key, as the brief says.
+
+**Cost (measured, host MinGW objects, text+data):** the 24 Tektur fonts add 279,296 bytes
+(273 KiB, the whole block U+0400-045F); per font 4.6 KB (12 px) to 53 KB (semibold 48).
+**Owner decision 2026-11-30:** the HMI board has 16 MB of flash, enough for the image, its own images
+and the full Cyrillic block, so the whole block stays (Russian, Ukrainian, Serbian and Macedonian
+names draw too) and the number-only sizes keep their fallback. A Bulgarian-only subset (66 glyphs)
+measured 195,840 bytes, if the budget ever tightens. The grave of Ѝ/ѝ is our own (fonts README).
+
+**Evidence:** `cyrillic_checks` in `furnace_hmi_operator_library_command_check` (switch key only when
+enabled; typed UTF-8 of "Българскиѝ Ѝ"-type input; 31 characters in 62 bytes, counted by
+character; every U+0400-045F glyph resolved through the font chain; a Cyrillic program name on
+the Programs list and the Running page) and the web demo's smoke test (`?cyrillic-keyboard=1`).
+Not verified: a native Bulgarian operator's view of the layout; the Zephyr build with the symbol
+on; the Tektur rendering on the panel (only the desktop and lab renderers).
+
 ### M21-2b design
 
 Owner decision 2026-11-10 (after M21-3): migrate the lab's Home, Programs, Running, Manual, Settings

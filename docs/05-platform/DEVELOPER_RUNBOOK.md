@@ -376,6 +376,24 @@ committed, so ordinary builds need none of the tools below. After changing
 [fonts README](../../app/hmi/presentation/fonts/README.md) and
 [icons README](../../app/hmi/presentation/icons/README.md).
 
+Cyrillic comes from Tektur HMI, the fallback of every Tomorrow HMI font. Refresh its instances
+with `build_fonts.py --import-tektur <folder>` (the upstream `Tektur[wdth,wght].ttf` and
+`OFL-Tektur.txt`, from github.com/google/fonts/tree/main/ofl/tektur), then regenerate.
+
+### Cyrillic keyboard (owner or commissioning configuration)
+
+Cyrillic program names are always drawn. Typing them on the touch keyboard needs the Bulgarian BDS
+layout, which is a **configuration the owner sets for a build or at commissioning, not an operator
+setting**. It is off by default; with it off the keyboard and the screens are as without it. With
+it on, a key labelled "АБВ" (and "ABC" on the Cyrillic layout) switches layouts, and nothing else
+changes.
+
+| Build | How to turn it on |
+|---|---|
+| Zephyr application | `CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD=y` (symbol in `app/zephyr/Kconfig`; for example in the board's or the product's conf file) |
+| Host, desktop and UI lab | CMake option of the same name: `cmake --preset host-debug -DCONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD=ON` |
+| Web demo | `CYRILLIC_KEYBOARD` at the top of its script; for tests open the page with `?cyrillic-keyboard=1` |
+
 ## Codebase index
 
 The canonical index requires both `build/host-debug` and

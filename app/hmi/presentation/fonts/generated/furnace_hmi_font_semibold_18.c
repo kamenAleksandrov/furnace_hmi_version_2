@@ -1410,6 +1410,8 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 };
 
 
+LV_FONT_DECLARE(furnace_hmi_font_tektur_semibold_18)
+
 /*-----------------
  *  PUBLIC FONT
  *----------------*/
@@ -1431,6 +1433,7 @@ lv_font_t furnace_hmi_font_semibold_18 = {
     .underline_position = -2,
     .underline_thickness = 1,
 #endif
+    .fallback = &furnace_hmi_font_tektur_semibold_18,
     .dsc = &font_dsc           /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
 };
 

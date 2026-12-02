@@ -8,3 +8,7 @@
 *.jpg binary
 *.png binary
 *.zip binary
+
+# Generated lv_font_conv output and verbatim licence texts keep their upstream whitespace.
+app/hmi/presentation/fonts/generated/*.c whitespace=-blank-at-eof
+app/hmi/presentation/fonts/OFL*.txt whitespace=-trailing-space

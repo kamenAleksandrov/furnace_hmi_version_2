@@ -641,6 +641,52 @@ static void fill_program_library(ui_lab_context_t *context)
                    FURNACE_HMI_OPERATOR_NAME_CAPACITY, "%s", "Long post-cure schedule review");
 }
 
+/* WI-H10: a Cyrillic program name on the Programs list and the Running page, and the Bulgarian BDS
+ * keyboard open on the program name. Only when the build enables the layout
+ * (CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD); the default captures are unchanged. */
+static int run_cyrillic_capture(lv_display_t *display, ui_lab_context_t *context, const char *directory)
+{
+    /* "Изпичане на глина Ѝ ѝ" (octal escapes keep the source encoding-neutral). */
+    static const char name[] = "\320\230\320\267\320\277\320\270\321\207\320\260\320\275\320\265 \320\275\320\260 "
+                               "\320\263\320\273\320\270\320\275\320\260 \320\215 \321\235";
+    /* The keys of "Изпичане": И з п и ч а н е. */
+    static const char *const typed[] = { "\320\267", "\320\277", "\320\270", "\321\207", "\320\260", "\320\275", "\320\265" };
+
+    if (!context->explorer.keyboard_cyrillic_enabled) { return 0; }
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
+    if (!render_scenario(context)) { return 3; }
+    fill_program_library(context);
+    (void)snprintf(context->explorer.program_name_overrides[0], FURNACE_HMI_OPERATOR_NAME_CAPACITY, "%s", name);
+    if (!furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAMS) ||
+        capture_frame(display, context, directory, "cyrillic-programs")) { return 6; }
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_RUNNING_NORMAL);
+    if (!render_scenario(context)) { return 3; }
+    furnace_hmi_dashboard_state_t state = context->explorer.observation;
+    (void)snprintf(state.program_name, sizeof(state.program_name), "%s", name);
+    ++state.program_id;
+    if (!furnace_hmi_operator_screens_update(&context->explorer, &state) ||
+        !furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_RUNNING) ||
+        capture_frame(display, context, directory, "cyrillic-running")) { return 6; }
+
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_IDLE);
+    if (!render_scenario(context) ||
+        !furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR)) { return 3; }
+    const char *current = context->explorer.program_editor_name[0] != '\0'
+        ? context->explorer.program_editor_name : "Enter program name";
+    if (!tap_text(context, current) || context->explorer.modal == NULL ||
+        !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR) ||
+        !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CYRILLIC) ||
+        !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_CAPS) || !tap_text(context, "\320\230")) {
+        fprintf(stderr, "Cyrillic keyboard capture failed\n"); return 3;
+    }
+    for (size_t index = 0U; index < sizeof(typed) / sizeof(typed[0]); ++index) {
+        if (!tap_text(context, typed[index])) { fprintf(stderr, "Cyrillic key missing\n"); return 3; }
+    }
+    if (capture_frame(display, context, directory, "cyrillic-keyboard") ||
+        !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_CANCEL)) { return 6; }
+    return 0;
+}
+
 static int run_capture(lv_display_t *display, ui_lab_context_t *context, const char *directory)
 {
     /* "manual-setup" avoids colliding with the "manual" simulator-scenario capture. */
@@ -1058,7 +1104,7 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
     if (!manual_stop) { return 3; }
     lv_obj_get_coords(manual_stop,&stop_area); lv_obj_get_coords(context->explorer.modal,&modal_area);
     if (modal_area.y2 >= stop_area.y1) { fprintf(stderr,"Manual modal obstructed Stop\n"); return 3; }
-    return 0;
+    return run_cyrillic_capture(display, context, directory);
 }
 
 static bool modal_shows(const ui_lab_context_t *context, furnace_hmi_ui_string_id_t title)

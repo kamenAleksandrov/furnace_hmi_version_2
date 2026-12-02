@@ -89,6 +89,25 @@ static const furnace_hmi_ui_string_id_t keyboard_shift_rows[] = {
     FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_MIDDLE_SHIFT,
     FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_BOTTOM_SHIFT,
 };
+/* WI-H10: the Cyrillic (Bulgarian BDS 5237:2006) layout, offered only when the build or the
+ * commissioning configuration enables it (CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD, default off). */
+static const furnace_hmi_ui_string_id_t keyboard_cyrillic_rows[] = {
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_NUMBERS_CYRILLIC,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_TOP_CYRILLIC,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_MIDDLE_CYRILLIC,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_BOTTOM_CYRILLIC,
+};
+static const furnace_hmi_ui_string_id_t keyboard_cyrillic_shift_rows[] = {
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_NUMBERS_CYRILLIC,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_TOP_CYRILLIC_SHIFT,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_MIDDLE_CYRILLIC_SHIFT,
+    FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ROW_BOTTOM_CYRILLIC_SHIFT,
+};
+#if defined(CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD) && CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD
+#define OPERATOR_CYRILLIC_KEYBOARD_BUILD true
+#else
+#define OPERATOR_CYRILLIC_KEYBOARD_BUILD false
+#endif
 
 typedef enum {
     OPERATOR_ACTION_HOME = 0,
@@ -2473,6 +2492,7 @@ enum {
     OPERATOR_KEYBOARD_BUTTON_SHIFT,
     OPERATOR_KEYBOARD_BUTTON_CANCEL,
     OPERATOR_KEYBOARD_BUTTON_APPLY,
+    OPERATOR_KEYBOARD_BUTTON_LAYOUT,
 };
 
 static void keyboard_button_event(lv_event_t *event);
@@ -3061,8 +3081,10 @@ static bool keyboard_render(furnace_hmi_operator_screens_t *explorer)
     const char *apply = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_APPLY);
     const char *backspace = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_BACKSPACE);
     if (explorer->keyboard_mode == OPERATOR_KEYBOARD_MODE_TEXT) {
-        const furnace_hmi_ui_string_id_t *rows =
-            explorer->keyboard_shift != 0U ? keyboard_shift_rows : keyboard_rows;
+        const bool cyrillic = explorer->keyboard_cyrillic_enabled && explorer->keyboard_cyrillic != 0U;
+        const furnace_hmi_ui_string_id_t *rows = cyrillic
+            ? (explorer->keyboard_shift != 0U ? keyboard_cyrillic_shift_rows : keyboard_cyrillic_rows)
+            : (explorer->keyboard_shift != 0U ? keyboard_shift_rows : keyboard_rows);
         for (uint8_t row = 0U; row < sizeof(keyboard_rows) / sizeof(keyboard_rows[0]); ++row) {
             if (!keyboard_add_text_row(explorer, ui_string(rows[row]), row)) {
                 return false;
@@ -3072,15 +3094,22 @@ static bool keyboard_render(furnace_hmi_operator_screens_t *explorer)
         if (bottom == NULL) {
             return false;
         }
+        /* The layout key takes the left gap column and one column of Space, and only when enabled. */
+        const bool layout_key = explorer->keyboard_cyrillic_enabled;
+        const char *layout_label = ui_string(cyrillic ? FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_ABC
+                                                      : FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CYRILLIC);
         const operator_grid_key_t keys[] = {
             { cancel, OPERATOR_KEYBOARD_BUTTON_CANCEL, OPERATOR_TONE_PRIMARY, true, 0U, 3U, 0U, 1U },
             { clear, OPERATOR_KEYBOARD_BUTTON_CLEAR, OPERATOR_TONE_DANGER, true, 3U, 3U, 0U, 1U },
-            { " ", OPERATOR_KEYBOARD_BUTTON_INSERT, OPERATOR_TONE_KEY, true, 7U, 5U, 0U, 1U },
+            { " ", OPERATOR_KEYBOARD_BUTTON_INSERT, OPERATOR_TONE_KEY, true,
+              layout_key ? 8U : 7U, layout_key ? 4U : 5U, 0U, 1U },
             { LV_SYMBOL_LEFT, OPERATOR_KEYBOARD_BUTTON_MOVE_LEFT, OPERATOR_TONE_KEY, true, 12U, 2U, 0U, 1U },
             { LV_SYMBOL_RIGHT, OPERATOR_KEYBOARD_BUTTON_MOVE_RIGHT, OPERATOR_TONE_KEY, true, 14U, 2U, 0U, 1U },
             { apply, OPERATOR_KEYBOARD_BUTTON_APPLY, OPERATOR_TONE_PRIMARY, true, 17U, 3U, 0U, 1U },
+            { layout_label, OPERATOR_KEYBOARD_BUTTON_LAYOUT, OPERATOR_TONE_KEY, true, 6U, 2U, 0U, 1U },
         };
-        explorer->keyboard_apply = keyboard_add_grid_keys(explorer, bottom, keys, sizeof(keys) / sizeof(keys[0]));
+        const size_t key_count = layout_key ? sizeof(keys) / sizeof(keys[0]) : sizeof(keys) / sizeof(keys[0]) - 1U;
+        explorer->keyboard_apply = keyboard_add_grid_keys(explorer, bottom, keys, key_count);
         return explorer->keyboard_apply != NULL;
     }
     /* Numeric keypad (web): Delete spans two rows, 0 spans two columns; no
@@ -3142,6 +3171,7 @@ static bool keyboard_open(
     explorer->keyboard_target = target;
     explorer->keyboard_stage = stage;
     explorer->keyboard_shift = 0U;
+    explorer->keyboard_cyrillic = 0U;
     explorer->keyboard_selected = 1U;
     explorer->keyboard_minimum = minimum;
     explorer->keyboard_maximum = maximum;
@@ -3412,6 +3442,14 @@ static void keyboard_handle_button(const furnace_hmi_operator_keyboard_button_t 
         (void)keyboard_render(explorer);
         keyboard_sync_input(explorer);
         keyboard_update_feedback(explorer);
+        break;
+    case OPERATOR_KEYBOARD_BUTTON_LAYOUT:
+        if (explorer->keyboard_cyrillic_enabled) {
+            explorer->keyboard_cyrillic = explorer->keyboard_cyrillic == 0U ? 1U : 0U;
+            (void)keyboard_render(explorer);
+            keyboard_sync_input(explorer);
+            keyboard_update_feedback(explorer);
+        }
         break;
     case OPERATOR_KEYBOARD_BUTTON_CANCEL:
         clear_modal(explorer);
@@ -12491,6 +12529,7 @@ bool furnace_hmi_operator_screens_create(
         return false;
     }
     memset(explorer, 0, sizeof(*explorer));
+    explorer->keyboard_cyrillic_enabled = OPERATOR_CYRILLIC_KEYBOARD_BUILD;
     explorer->library_known = content->library_known;
     explorer->clock_known = content->clock_known;
     explorer->log_known = content->log_known;

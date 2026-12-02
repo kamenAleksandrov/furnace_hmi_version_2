@@ -1,5 +1,16 @@
 # Project status
 
+**Fact (2026-11-30, WI-H10 Cyrillic program names, draft):** Cyrillic is drawn (Tektur fallback of
+the HMI font, cap-height matched) and can be typed (Bulgarian BDS keyboard layout behind a build
+configuration, off by default), by the owner's decisions of 2026-11-30 (ADR-0012 addendum, Phase
+21 plan "WI-H10"). Stacked on the wire 0.17 sync.
+- **Cost:** 278,880 bytes of read-only data for the 24 Tektur fonts, over the 150 KB report
+  threshold: the owner decides which sizes keep a fallback (plan lists the numeric-only sizes).
+- **Toggle:** `CONFIG_FURNACE_HMI_CYRILLIC_KEYBOARD` (Kconfig, CMake option, web constant); the
+  developer runbook has the table.
+- **Open:** the flash decision; a native Bulgarian operator's review of the layout; the Zephyr
+  build with the symbol on and the panel rendering (not run here).
+
 **Fact (2026-11-30, wire 0.17 presentation, draft):** the pause countdown (WI-E15) and the cover
 counts (WI-F03), by the owner's decisions of 2026-11-30, on the codec synced to wire 0.17
 (firmware PR #86). Details in the Phase 21 plan ("Wire 0.17 sync").

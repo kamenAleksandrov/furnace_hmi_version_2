@@ -67,8 +67,8 @@ def conversions(text: str) -> list[str]:
 
 def font_glyphs() -> set[int]:
     sys.path.insert(0, str(ROOT / "tools"))
-    from build_fonts import UNICODES  # stdlib-only at import time
-    return set(UNICODES) | {ord("\n")}
+    from build_fonts import GLYPHS  # stdlib-only at import time
+    return set(GLYPHS) | {ord("\n")}
 
 
 def load() -> list[dict]:
