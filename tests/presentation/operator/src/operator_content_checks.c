@@ -3261,12 +3261,12 @@ static int unusual_limits_checks(const char **failure)
 }
 
 /* The check's state as the host gives it, of the newest draft. */
-static bool give_check(uint8_t state, bool current)
+static bool give_check(uint8_t check_state, bool current)
 {
     static furnace_hmi_program_check_t check;
 
     check.asked = checks_asked;
-    check.state = state;
+    check.state = check_state;
     if (!furnace_hmi_operator_screens_set_program_check(&screens, &check, current)) {
         return false;
     }
@@ -3277,6 +3277,28 @@ static bool give_check(uint8_t state, bool current)
 static bool page_has(const char *text)
 {
     return furnace_hmi_probe_tree_contains(screens.root, text);
+}
+
+/* Type `typed` into the stage dialog's field now showing exactly `shown`. */
+static bool stage_field_entry(const char *shown, const char *typed)
+{
+    lv_obj_t *label = furnace_hmi_probe_label_with_text(screens.stage_dialog, shown);
+
+    if (label == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(lv_obj_get_parent(label));
+    if (screens.modal == NULL || screens.keyboard_apply == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_KEYBOARD_CLEAR));
+    for (const char *digit = typed; *digit != '\0'; ++digit) {
+        const char key[2] = {*digit, '\0'};
+        furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, key));
+    }
+    furnace_hmi_probe_click(screens.keyboard_apply);
+    furnace_hmi_probe_settle();
+    return true;
 }
 
 static bool save_offered(void)
@@ -3397,6 +3419,17 @@ static int program_check_checks(const char **failure)
         furnace_hmi_probe_button_with_text(screens.stage_dialog, "61") == NULL ||
         furnace_hmi_probe_button_with_text(screens.stage_dialog, "1.6") == NULL) {
         return failed(failure, "The applied rate, its duration and the note are not shown.", 1073);
+    }
+    /* Equally close (HMI-A06-FILL-TIE, recommended): 27 C from 23.0 C in 9 min is 0.5 C/min
+     * (8 min) or 0.4 C/min (10 min); the slower is applied. */
+    if (!stage_field_entry("120", "27") || !answer_checks() || !stage_field_entry("3", "9") || !answer_checks()) {
+        return failed(failure, "The target or the duration could not be typed.", 1077);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_FILL_NEAREST_FORMAT),
+                   9L, "0.4", 10L);
+    if (!page_has(text) || furnace_hmi_probe_label_with_text(screens.stage_dialog, "0.4") == NULL ||
+        furnace_hmi_probe_label_with_text(screens.stage_dialog, "10") == NULL) {
+        return failed(failure, "Of two equally close rates the slower is not applied.", 1078);
     }
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.modal, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DISCARD_CHANGES)));
