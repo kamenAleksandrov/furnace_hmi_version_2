@@ -132,6 +132,13 @@ int furnace_hmi_operator_clock_check(lv_display_t *display, const char **failure
  * simulated controller answers by its rule. Same contract as furnace_hmi_operator_content_check.
  */
 int furnace_hmi_operator_recording_check(lv_display_t *display, const char **failure);
+/*
+ * WI-H13: Programs > Run history. On a controller: listed once per opening and on Refresh, the
+ * runs with outcome, duration and time; a run opened by its sequence, never shown as another
+ * run meanwhile, with its facts, trace and stages; gone, unavailable and empty said as such. In
+ * the labs: the simulated runs, opened at once. Same contract as furnace_hmi_operator_content_check.
+ */
+int furnace_hmi_operator_run_history_check(lv_display_t *display, const char **failure);
 
 #ifdef __cplusplus
 }

@@ -47,6 +47,23 @@ void furnace_hmi_controller_link_read_history(void);
 void furnace_hmi_controller_link_read_recording(void);
 
 /**
+ * Copy the newest published run-record listing and opened record (WI-H13) when they are newer
+ * than *seen, and update *seen. Never waits, as furnace_hmi_controller_link_take().
+ */
+bool furnace_hmi_controller_link_take_run_records(furnace_hmi_controller_run_records_t *records,
+                                                  furnace_hmi_controller_run_record_t *record,
+                                                  uint32_t *seen);
+
+/** Ask the link thread to list the controller's run records (WI-H13). Never waits. */
+void furnace_hmi_controller_link_read_run_records(void);
+
+/**
+ * Ask the link thread to open a listed run record by its sequence (never 0; WI-H13). A newer
+ * request replaces one not yet taken. Never waits.
+ */
+void furnace_hmi_controller_link_open_run_record(uint32_t sequence);
+
+/**
  * Hand an operator command to the link thread, which submits it at its next
  * poll (M21-5). Two slots, ordinary and Stop, so a waiting command never holds
  * up a Stop. Never waits: returns the submission number (never 0) that the

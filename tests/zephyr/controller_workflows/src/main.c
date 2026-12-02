@@ -877,3 +877,66 @@ ZTEST(controller_workflows, test_h_recording_settings)
     }
     zassert_equal(o.recording_stream, before.stream, "the result names the stream");
 }
+
+/*
+ * WI-H13: a Manual session's run record, listed and opened through the HMI's link (the
+ * controller interface's Run records). The simulated controller keeps run records in its plan.
+ */
+#define RUN_SESSION_MANUAL 2U
+
+static furnace_hmi_controller_run_records_t records;
+static furnace_hmi_controller_run_record_t record;
+static uint32_t run_records_seen;
+
+static void take_run_records(void)
+{
+    (void)furnace_hmi_controller_link_take_run_records(&records, &record, &run_records_seen);
+}
+
+static bool run_records_listed(void)
+{
+    take_run_records();
+    return records.state != FURNACE_HMI_RUN_READ_NONE && !records.reading;
+}
+
+static bool run_record_opened(void)
+{
+    take_run_records();
+    return record.state != FURNACE_HMI_RUN_READ_NONE && !record.reading;
+}
+
+ZTEST(controller_workflows, test_i_run_records)
+{
+    uint32_t r;
+
+    prepare();
+    r = manual_start();
+    k_msleep(1500);
+    stop(r);
+    furnace_hmi_controller_link_read_run_records();
+    zassert_true(wait_until(run_records_listed), "the run records are not listed");
+    printk("workflow: run records %u of %u, state %u; newest sequence %u run %u kind %u outcome %u stages %u "
+           "trace %u every %u ms\n",
+           records.count, records.stored, records.state, (unsigned int)records.summaries[0].sequence,
+           (unsigned int)records.summaries[0].run_id, records.summaries[0].session_kind,
+           records.summaries[0].outcome, records.summaries[0].stage_count, records.summaries[0].trace_count,
+           (unsigned int)records.summaries[0].trace_interval_ms);
+    zassert_equal(records.state, FURNACE_HMI_RUN_READ_DONE, "listing state %u", records.state);
+    zassert_true(records.count >= 1U && records.count <= records.stored, "listed %u of %u", records.count,
+                 records.stored);
+    zassert_equal(records.summaries[0].run_id, r, "the newest record is this session");
+    zassert_equal(records.summaries[0].session_kind, RUN_SESSION_MANUAL);
+    for (uint8_t i = 1U; i < records.count; i++) {
+        zassert_true(records.summaries[i].sequence < records.summaries[i - 1U].sequence, "newest first");
+    }
+
+    furnace_hmi_controller_link_open_run_record(records.summaries[0].sequence);
+    zassert_true(wait_until(run_record_opened), "the record is not read");
+    printk("workflow: record %u state %u, %u stages, trace %u points every %u ms\n",
+           (unsigned int)record.summary.sequence, record.state, record.stage_count, record.trace_count,
+           (unsigned int)record.trace_interval_ms);
+    zassert_equal(record.state, FURNACE_HMI_RUN_READ_DONE, "record state %u", record.state);
+    zassert_equal(record.summary.sequence, records.summaries[0].sequence, "the record asked for");
+    zassert_true(record.stage_count >= 1U, "a Manual session has its stage");
+    zassert_true(record.trace_interval_ms > 0U, "the trace has an interval");
+}

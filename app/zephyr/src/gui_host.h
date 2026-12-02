@@ -36,6 +36,10 @@ typedef struct furnace_hmi_gui_host {
     /* WI-H13: the controller's recording settings; the screens are told only when they change. */
     furnace_hmi_controller_recording_t recording;
     furnace_hmi_controller_recording_t shown_recording;
+    /* WI-H13: the controller's run records, as the link last published them. */
+    furnace_hmi_controller_run_records_t run_records;
+    furnace_hmi_controller_run_record_t run_record;
+    uint32_t run_records_seen;
     /* M21-7d: the controller's program limits and planning reference as the screens use them. */
     furnace_hmi_operator_program_limits_t limits;
     furnace_hmi_operator_planning_reference_t reference;

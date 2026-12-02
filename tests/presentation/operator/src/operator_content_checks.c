@@ -3177,3 +3177,187 @@ int furnace_hmi_operator_recording_check(lv_display_t *display, const char **fai
     furnace_hmi_operator_screens_destroy(&screens);
     return result;
 }
+
+/* ---- Programs > Run history (WI-H13) -------------------------------------------------------- */
+
+static furnace_hmi_controller_run_records_t fixture_run_records;
+static furnace_hmi_controller_run_record_t fixture_run_record;
+
+/* Two stored runs as RUN_RECORD gives them: a dated program run and an undated Manual session. */
+static void run_records_fixture(void)
+{
+    (void)memset(&fixture_run_records, 0, sizeof(fixture_run_records));
+    (void)memset(&fixture_run_record, 0, sizeof(fixture_run_record));
+    fixture_run_records.state = FURNACE_HMI_RUN_READ_DONE;
+    fixture_run_records.stored = 2U;
+    fixture_run_records.count = 2U;
+    furnace_hmi_controller_run_summary_t *a = &fixture_run_records.summaries[0];
+    a->sequence = 7U;
+    a->state = FURNACE_HMI_RUN_RECORD_CLOSED;
+    a->session_kind = 1U;
+    (void)strcpy(a->program_name, "Cure A");
+    a->stage_count = 2U;
+    a->start_wall_known = true;
+    a->start_wall_ms = 1764417600000LL; /* 2025-11-29T12:00:00Z */
+    a->run_elapsed_ms = 7200000U;
+    a->outcome = 1U;
+    a->trace_interval_ms = 30000U;
+    a->trace_count = 3U;
+    furnace_hmi_controller_run_summary_t *b = &fixture_run_records.summaries[1];
+    b->sequence = 6U;
+    b->state = FURNACE_HMI_RUN_RECORD_CLOSED;
+    b->session_kind = 2U;
+    b->run_elapsed_ms = 1800000U;
+    b->outcome = 3U;
+}
+
+static bool give_run_records(void)
+{
+    if (!furnace_hmi_operator_screens_set_run_records(&screens, &fixture_run_records, &fixture_run_record)) {
+        return false;
+    }
+    furnace_hmi_probe_settle();
+    return true;
+}
+
+/* The opened record as the client read it: two stages and three trace points, one without a value. */
+static void run_record_read(uint32_t sequence)
+{
+    (void)memset(&fixture_run_record, 0, sizeof(fixture_run_record));
+    fixture_run_record.state = FURNACE_HMI_RUN_READ_DONE;
+    fixture_run_record.summary = fixture_run_records.summaries[0];
+    fixture_run_record.summary.sequence = sequence;
+    fixture_run_record.stage_count = 2U;
+    fixture_run_record.stages[0] = (furnace_hmi_controller_run_stage_t){
+        .result = 3U, .kind = 1U, .target = 1200, .entered_ms = 0U, .finished_ms = 3600000U, .max_deviation = 8};
+    fixture_run_record.stages[1] = (furnace_hmi_controller_run_stage_t){
+        .result = 5U, .kind = 2U, .target = 1200, .entered_ms = 3600000U, .finished_ms = 7200000U, .max_deviation = 12};
+    fixture_run_record.trace_interval_ms = 30000U;
+    fixture_run_record.trace_count = 3U;
+    fixture_run_record.trace[0] = (furnace_hmi_controller_trace_point_t){.low = 250, .high = 260, .setpoint = 250};
+    fixture_run_record.trace[1] = (furnace_hmi_controller_trace_point_t){
+        .low = FURNACE_HMI_TRACE_NO_VALUE, .high = FURNACE_HMI_TRACE_NO_VALUE, .setpoint = 700};
+    fixture_run_record.trace[2] = (furnace_hmi_controller_trace_point_t){.low = 1190, .high = 1210, .setpoint = 1200};
+}
+
+static int run_history_controller_checks(const char **failure)
+{
+    uint32_t sequence = 0U;
+
+    ready_status();
+    if (!update() || !show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS) ||
+        furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY)) == NULL) {
+        return failed(failure, "Programs does not offer Run history.", 1300);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY)));
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY || !furnace_hmi_operator_screens_take_run_records_read(&screens) ||
+        furnace_hmi_operator_screens_take_run_records_read(&screens) || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_NOT_READ)) {
+        return failed(failure, "Run history does not list the records once when it opens.", 1301);
+    }
+    run_records_fixture();
+    if (!give_run_records() || !furnace_hmi_probe_tree_contains(screens.root, "Cure A · Completed · 2 h 00 min") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Manual session · Stopped by the operator · 30 min") ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TIME_UNKNOWN)) {
+        return failed(failure, "Run history does not show the runs, their outcomes, durations and times.", 1302);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_REFRESH)));
+    if (!furnace_hmi_operator_screens_take_run_records_read(&screens)) {
+        return failed(failure, "Refresh does not list the records again.", 1303);
+    }
+
+    /* Opening a run asks for it by its sequence; until it is read, nothing of another run shows. */
+    fixture_run_record.state = FURNACE_HMI_RUN_READ_DONE;
+    fixture_run_record.summary = fixture_run_records.summaries[1]; /* an earlier open of run 6 */
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, "Cure A · Completed · 2 h 00 min"));
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD || !furnace_hmi_operator_screens_take_run_record_open(&screens, &sequence) ||
+        sequence != 7U || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_READING) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_MANUAL)) {
+        return failed(failure, "Opening a run does not ask for it, or shows another run meanwhile.", 1304);
+    }
+    run_record_read(7U);
+    if (!give_run_records() || !furnace_hmi_probe_tree_contains(screens.root, "Cure A") ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_COMPLETED) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_LEGEND) || !furnace_hmi_probe_tree_contains(screens.root, "2 h 00 min")) {
+        return failed(failure, "The opened run does not show its facts and trace.", 1305);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGES)));
+    if (!furnace_hmi_probe_tree_contains(screens.root, "1 · Heating to 120.0 °C") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "2 · Hold at 120.0 °C") ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ABANDONED)) {
+        return failed(failure, "The opened run does not show its stages and their results.", 1306);
+    }
+    fixture_run_record.state = FURNACE_HMI_RUN_READ_NOT_FOUND;
+    if (!give_run_records() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_NOT_FOUND)) {
+        return failed(failure, "A run no longer stored is not said to be gone.", 1307);
+    }
+
+    /* Back to the list; what the controller could not give is said, never shown as empty. */
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK)));
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY) {
+        return failed(failure, "Back from a run does not return to Run history.", 1308);
+    }
+    fixture_run_records.stored = 12U;
+    if (!give_run_records() ||
+        !furnace_hmi_probe_tree_contains(screens.root, "The newest 2 of 12 records are shown.")) {
+        return failed(failure, "Records beyond those shown are not said.", 1309);
+    }
+    fixture_run_records.count = 0U;
+    fixture_run_records.stored = 0U;
+    fixture_run_records.state = FURNACE_HMI_RUN_READ_UNAVAILABLE;
+    if (!give_run_records() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_UNAVAILABLE) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_EMPTY)) {
+        return failed(failure, "A controller without run records is shown as having none.", 1310);
+    }
+    fixture_run_records.state = FURNACE_HMI_RUN_READ_DONE;
+    if (!give_run_records() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_EMPTY)) {
+        return failed(failure, "No runs are not said to be none.", 1311);
+    }
+    return 0;
+}
+
+/* The labs: their simulated controller's runs, opened at once; nothing is asked of a host. */
+static int run_history_lab_checks(const char **failure)
+{
+    uint32_t sequence = 0U;
+
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY) || furnace_hmi_operator_screens_take_run_records_read(&screens) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_RESTART)) {
+        return failed(failure, "The labs do not show their simulated runs.", 1320);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, "Manual session · Stopped by the operator · 4 h 00 min"));
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD ||
+        furnace_hmi_operator_screens_take_run_record_open(&screens, &sequence) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_LEGEND)) {
+        return failed(failure, "The labs' controller does not open a run.", 1321);
+    }
+    return 0;
+}
+
+int furnace_hmi_operator_run_history_check(lv_display_t *display, const char **failure)
+{
+    lv_display_set_resolution(display, 800, 480);
+    (void)memset(&content, 0, sizeof(content)); /* a controller */
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The operator screens could not be created.", 1299);
+    }
+    furnace_hmi_probe_settle();
+    int result = run_history_controller_checks(failure);
+
+    furnace_hmi_operator_screens_destroy(&screens);
+    if (result != 0) {
+        return result;
+    }
+    (void)memset(&content, 0, sizeof(content));
+    content.simulated_responses = true; /* the labs */
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The lab screens could not be created.", 1319);
+    }
+    furnace_hmi_probe_settle();
+    result = run_history_lab_checks(failure);
+    furnace_hmi_operator_screens_destroy(&screens);
+    return result;
+}

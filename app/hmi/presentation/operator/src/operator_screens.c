@@ -123,6 +123,12 @@ typedef enum {
     OPERATOR_ACTION_DEVICE,
     OPERATOR_ACTION_SETTINGS,
     OPERATOR_ACTION_BACK_PROGRAMS,
+    /* WI-H13: Programs > Run history, Refresh, a record opened, its view, a stage row. */
+    OPERATOR_ACTION_RUN_HISTORY,
+    OPERATOR_ACTION_RUN_HISTORY_REFRESH,
+    OPERATOR_ACTION_OPEN_RUN_RECORD,
+    OPERATOR_ACTION_RUN_RECORD_VIEW,
+    OPERATOR_ACTION_RUN_STAGE_ROW,
     OPERATOR_ACTION_BACK_PROGRAM_DETAIL,
     OPERATOR_ACTION_PREVIOUS_PROGRAM_PAGE,
     OPERATOR_ACTION_NEXT_PROGRAM_PAGE,
@@ -1422,6 +1428,8 @@ static uint8_t nav_destination_for_page(furnace_hmi_operator_page_t page)
     case FURNACE_HMI_OPERATOR_PAGE_PROGRAM_STAGES:
     case FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR:
     case FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR:
+    case FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY:
+    case FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD:
         return 1U;
     case FURNACE_HMI_OPERATOR_PAGE_DEVICE:
         return 2U;
@@ -1573,6 +1581,9 @@ static const operator_button_icon_t button_icons[] = {
     { FURNACE_HMI_UI_STRING_UI_LAB_EDIT_STAGES, FURNACE_HMI_ICON_PENCIL, OPERATOR_ICON_START },
     { FURNACE_HMI_UI_STRING_UI_LAB_DELETE_DRAFT, FURNACE_HMI_ICON_TRASH, OPERATOR_ICON_START },
     { FURNACE_HMI_UI_STRING_UI_LAB_NEW_DRAFT, FURNACE_HMI_ICON_PLUS, OPERATOR_ICON_START },
+    { FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY, FURNACE_HMI_ICON_HISTORY, OPERATOR_ICON_START },
+    { FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE, FURNACE_HMI_ICON_CHART, OPERATOR_ICON_START },
+    { FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGES, FURNACE_HMI_ICON_LIST, OPERATOR_ICON_START },
     { FURNACE_HMI_UI_STRING_UI_LAB_VIEW_STAGES, FURNACE_HMI_ICON_LIST, OPERATOR_ICON_START },
     { FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_PART_INFO, FURNACE_HMI_ICON_INFO, OPERATOR_ICON_START },
     { FURNACE_HMI_UI_STRING_UI_LAB_START_PROGRAM, FURNACE_HMI_ICON_PLAY, OPERATOR_ICON_START },
@@ -4820,6 +4831,15 @@ static bool build_programs(furnace_hmi_operator_screens_t *explorer)
                        : FURNACE_HMI_UI_STRING_UI_LAB_LIBRARY_STORAGE_UNAVAILABLE;
         }
         lv_obj_set_flex_flow(explorer->content, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(explorer->content, OPERATOR_SPACE, LV_PART_MAIN);
+        /* WI-H13: the run records do not depend on the library. */
+        lv_obj_t *history = create_page_button(explorer, explorer->content,
+                                               ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY),
+                                               OPERATOR_TONE_NAV, OPERATOR_ACTION_RUN_HISTORY, 0);
+        if (history == NULL) {
+            return false;
+        }
+        lv_obj_set_size(history, 162, 48);
         return create_label(explorer->content, ui_string(text), &furnace_hmi_font_regular_16,
                             OPERATOR_MUTED) != NULL;
     }
@@ -4849,6 +4869,14 @@ static bool build_programs(furnace_hmi_operator_screens_t *explorer)
     lv_obj_t *new_draft = create_page_button(explorer, toolbar,
                                              ui_string(FURNACE_HMI_UI_STRING_UI_LAB_NEW_DRAFT),
                                              OPERATOR_TONE_PRIMARY, OPERATOR_ACTION_NEW_DRAFT, 0);
+    /* WI-H13 (owner 2026-11-30): the controller's run records. */
+    lv_obj_t *run_history = create_page_button(explorer, toolbar,
+                                               ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY),
+                                               OPERATOR_TONE_NAV, OPERATOR_ACTION_RUN_HISTORY, 0);
+    if (run_history == NULL) {
+        return false;
+    }
+    lv_obj_set_width(run_history, 162);
     /* A newer listing is being read: what is shown is the previous complete one. */
     if (explorer->library_updating &&
         create_label(toolbar, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_LIBRARY_UPDATING),
@@ -7974,6 +8002,564 @@ static bool device_build(
     }
 }
 
+static void recording_duration_text(uint32_t ms, char *buffer, size_t capacity);
+static void reference_text(char *buffer, size_t capacity, int32_t decicelsius);
+
+/* ---- Programs > Run history (WI-H13; owner 2026-11-30; controller interface "Run records") -- */
+
+/* RUN_RECORD session kinds and stage kinds (controller interface). */
+#define OPERATOR_RUN_SESSION_MANUAL 2U
+#define OPERATOR_RUN_STAGE_HEATING 1U
+#define OPERATOR_RUN_STAGE_HOLD 2U
+
+/* One simulated point every 6 min over a 4 h program: 40 points (labs only). */
+#define OPERATOR_SIMULATED_TRACE_POINTS 40U
+#define OPERATOR_SIMULATED_TRACE_MS 360000U
+
+/*
+ * The labs' controller keeps three runs: a completed program, a stopped Manual session and a
+ * program cut by a restart (never resumed). Simulation values; names are the labs' programs.
+ */
+static void simulate_run_summary(furnace_hmi_controller_run_summary_t *s, uint32_t sequence, uint8_t kind,
+                                 furnace_hmi_ui_string_id_t name, uint8_t outcome, uint8_t stages,
+                                 int64_t start_minute)
+{
+    (void)memset(s, 0, sizeof(*s));
+    s->sequence = sequence;
+    s->state = FURNACE_HMI_RUN_RECORD_CLOSED;
+    s->run_id = 100U + sequence;
+    s->session_kind = kind;
+    if (kind != OPERATOR_RUN_SESSION_MANUAL) {
+        s->program_id = sequence;
+        s->program_revision = 1U;
+        copy_text_bounded(s->program_name, sizeof(s->program_name), ui_string(name));
+    }
+    s->stage_count = stages;
+    s->stage_index = (uint8_t)(stages > 0U ? stages - 1U : 0U);
+    s->start_temperature = 250;
+    s->start_wall_known = true;
+    s->start_wall_ms = start_minute * 60000LL;
+    s->run_elapsed_ms = (uint64_t)OPERATOR_SIMULATED_TRACE_POINTS * OPERATOR_SIMULATED_TRACE_MS;
+    s->running_ms = s->run_elapsed_ms - 600000U;
+    s->paused_ms = 600000U;
+    s->outcome = outcome;
+    s->trace_interval_ms = OPERATOR_SIMULATED_TRACE_MS;
+    s->trace_count = (uint16_t)OPERATOR_SIMULATED_TRACE_POINTS;
+}
+
+static void simulate_run_records(furnace_hmi_operator_screens_t *explorer)
+{
+    furnace_hmi_controller_run_records_t *l = &explorer->simulated_run_records;
+    (void)memset(l, 0, sizeof(*l));
+    l->state = FURNACE_HMI_RUN_READ_DONE;
+    l->stored = 3U;
+    l->count = 3U;
+    /* 2026-11-29 14:00, 2026-11-28 09:30 and 2026-11-27 07:15 UTC. */
+    simulate_run_summary(&l->summaries[0], 3U, 1U, FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_EPOXY_1, 1U, 3U, 29932680LL);
+    simulate_run_summary(&l->summaries[1], 2U, OPERATOR_RUN_SESSION_MANUAL, FURNACE_HMI_UI_STRING_COUNT, 3U, 1U,
+                         29930970LL);
+    simulate_run_summary(&l->summaries[2], 1U, 1U, FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_EPOXY_2,
+                         FURNACE_HMI_RUN_OUTCOME_INTERRUPTED_BY_RESTART, 3U, 29929395LL);
+    explorer->run_records = l;
+    explorer->run_record = &explorer->simulated_run_record;
+}
+
+/* The lab's controller opens a listed record at once: a ramp to 120 °C, a hold, a second ramp. */
+static void simulate_run_record(furnace_hmi_operator_screens_t *explorer, uint32_t sequence)
+{
+    furnace_hmi_controller_run_record_t *r = &explorer->simulated_run_record;
+    const furnace_hmi_controller_run_records_t *l = &explorer->simulated_run_records;
+    (void)memset(r, 0, sizeof(*r));
+    r->state = FURNACE_HMI_RUN_READ_NOT_FOUND;
+    for (uint8_t index = 0U; index < l->count; ++index) {
+        if (l->summaries[index].sequence == sequence) {
+            r->summary = l->summaries[index];
+            r->state = FURNACE_HMI_RUN_READ_DONE;
+        }
+    }
+    if (r->state != FURNACE_HMI_RUN_READ_DONE) {
+        return;
+    }
+    static const int32_t targets[] = { 1200, 1200, 1500 };
+    r->stage_count = r->summary.stage_count < 3U ? r->summary.stage_count : 3U;
+    for (uint8_t index = 0U; index < r->stage_count; ++index) {
+        furnace_hmi_controller_run_stage_t *s = &r->stages[index];
+        s->kind = index == 1U ? OPERATOR_RUN_STAGE_HOLD : OPERATOR_RUN_STAGE_HEATING;
+        s->result = 3U; /* COMPLETED */
+        s->target = targets[index];
+        s->entered_ms = (uint32_t)index * 4800000U;
+        s->finished_ms = s->entered_ms + 4800000U;
+        s->max_deviation = 8 + (int32_t)index * 3;
+    }
+    if (r->summary.outcome == FURNACE_HMI_RUN_OUTCOME_INTERRUPTED_BY_RESTART && r->stage_count > 0U) {
+        r->stages[r->stage_count - 1U].result = 5U; /* ABANDONED */
+    }
+    r->trace_interval_ms = r->summary.trace_interval_ms;
+    r->trace_count = r->summary.trace_count;
+    for (uint16_t index = 0U; index < r->trace_count; ++index) {
+        const int32_t setpoint = index < 13U ? 250 + (int32_t)index * 73
+                               : index < 26U ? 1200 : 1200 + ((int32_t)index - 26) * 25;
+        furnace_hmi_controller_trace_point_t *p = &r->trace[index];
+        p->setpoint = (int16_t)setpoint;
+        p->low = (int16_t)(setpoint - 12 - (int32_t)(index % 3U) * 4);
+        p->high = (int16_t)(setpoint + 6 + (int32_t)(index % 4U) * 3);
+    }
+}
+
+static furnace_hmi_ui_string_id_t run_outcome_text(const furnace_hmi_controller_run_summary_t *s)
+{
+    static const furnace_hmi_ui_string_id_t outcomes[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_ACTIVE, FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_COMPLETED,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_DEVIATIONS, FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_STOPPED,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_FAULT, FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_PROTECTION,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_CRITICAL, FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_RUNTIME_LIMIT,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_MANUAL_TIME, FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_RESTART,
+    };
+    return s->outcome < sizeof(outcomes) / sizeof(outcomes[0]) ? outcomes[s->outcome] : FURNACE_HMI_UI_STRING_COUNT;
+}
+
+static void run_outcome(const furnace_hmi_controller_run_summary_t *s, char *buffer, size_t capacity)
+{
+    const furnace_hmi_ui_string_id_t id = run_outcome_text(s);
+    if (id != FURNACE_HMI_UI_STRING_COUNT) {
+        copy_text_bounded(buffer, capacity, ui_string(id));
+    } else {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_CODE_FORMAT),
+                       (unsigned int)s->outcome);
+    }
+}
+
+static void run_name(const furnace_hmi_controller_run_summary_t *s, char *buffer, size_t capacity)
+{
+    copy_text_bounded(buffer, capacity, s->session_kind == OPERATOR_RUN_SESSION_MANUAL || s->program_name[0] == '\0'
+                                            ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_MANUAL)
+                                            : s->program_name);
+}
+
+/* "45 min", "2 h 05 min" (minutes rounded down). */
+static void run_duration(uint64_t ms, char *buffer, size_t capacity)
+{
+    const uint64_t minutes = ms / 60000U;
+    if (minutes < 60U) {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_DURATION_MINUTES_FORMAT),
+                       (unsigned int)minutes);
+    } else {
+        const uint64_t hours = minutes / 60U;
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_DURATION_HOURS_FORMAT),
+                       (unsigned int)(hours > UINT32_MAX ? UINT32_MAX : hours), (unsigned int)(minutes % 60U));
+    }
+}
+
+/* The Start's date and time on the controller's clock, or that it was not set. */
+static void run_started(const furnace_hmi_operator_screens_t *explorer, const furnace_hmi_controller_run_summary_t *s,
+                        char *buffer, size_t capacity)
+{
+    const int64_t minute = s->start_wall_ms / 60000;
+    if (!s->start_wall_known || minute < 0 || minute > INT32_MAX) {
+        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TIME_UNKNOWN));
+        return;
+    }
+    const furnace_hmi_operator_clock_t at = civil_from_minute((int32_t)minute);
+    char date[48];
+    char time_text[24];
+    format_short_date(explorer, date, sizeof(date), &at);
+    format_clock_time(time_text, sizeof(time_text), &at, explorer->settings_candidate_24_hour);
+    (void)snprintf(buffer, capacity, "%s %s", date, time_text);
+}
+
+static operator_status_t run_tone(const furnace_hmi_controller_run_summary_t *s)
+{
+    switch (s->outcome) {
+    case 1U:
+    case 8U:
+        return OPERATOR_STATUS_OK;
+    case 2U:
+    case 3U:
+    case 7U:
+        return OPERATOR_STATUS_DUE;
+    case 0U:
+        return OPERATOR_STATUS_NEUTRAL;
+    default:
+        return OPERATOR_STATUS_FAULT;
+    }
+}
+
+/* Back, the page title, a spacer: the run pages' toolbar; the caller adds its own buttons. */
+static lv_obj_t *run_toolbar(furnace_hmi_operator_screens_t *explorer, operator_action_t back_action, const char *title)
+{
+    lv_obj_t *toolbar = create_transparent_container(explorer->content);
+    if (toolbar == NULL) {
+        return NULL;
+    }
+    lv_obj_set_size(toolbar, lv_pct(100), 48);
+    lv_obj_set_flex_flow(toolbar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(toolbar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(toolbar, OPERATOR_SPACE, LV_PART_MAIN);
+    lv_obj_t *back = create_page_button(explorer, toolbar, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK),
+                                        OPERATOR_TONE_NAV, back_action, 0);
+    lv_obj_t *label = create_label(toolbar, title, &furnace_hmi_font_regular_24, OPERATOR_TEXT);
+    if (back == NULL || label == NULL) {
+        return NULL;
+    }
+    lv_obj_set_width(back, 95);
+    lv_obj_set_width(label, 0);
+    lv_obj_set_flex_grow(label, 1);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    return toolbar;
+}
+
+static bool run_note(lv_obj_t *parent, const char *text)
+{
+    return create_label(parent, text, &furnace_hmi_font_regular_16, OPERATOR_MUTED) != NULL;
+}
+
+static bool build_run_history(furnace_hmi_operator_screens_t *explorer)
+{
+    /* Opening the page lists the records (the labs simulate them). */
+    if (!explorer->run_history_shown) {
+        explorer->run_history_shown = true;
+        explorer->run_records_read_wanted = !explorer->simulated_responses;
+    }
+    lv_obj_set_flex_flow(explorer->content, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(explorer->content, OPERATOR_SPACE, LV_PART_MAIN);
+    lv_obj_t *toolbar = run_toolbar(explorer, OPERATOR_ACTION_BACK_PROGRAMS,
+                                    ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY));
+    if (toolbar == NULL) {
+        return false;
+    }
+    const furnace_hmi_controller_run_records_t *l = explorer->run_records;
+    if (!explorer->simulated_responses) {
+        lv_obj_t *refresh = create_page_button(explorer, toolbar, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_REFRESH),
+                                               OPERATOR_TONE_TILE, OPERATOR_ACTION_RUN_HISTORY_REFRESH, 0);
+        if (refresh == NULL) {
+            return false;
+        }
+        lv_obj_set_width(refresh, 150);
+        if (l != NULL && l->reading) {
+            lv_obj_add_state(refresh, LV_STATE_DISABLED);
+        }
+    }
+    const uint8_t count = l == NULL ? 0U
+                        : l->count < FURNACE_HMI_CONTROLLER_RUN_RECORDS ? l->count : FURNACE_HMI_CONTROLLER_RUN_RECORDS;
+    char note[96];
+    if (l == NULL || (count == 0U && l->state == FURNACE_HMI_RUN_READ_NONE)) {
+        return run_note(explorer->content,
+                        ui_string(l != NULL && l->reading ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_READING
+                                                          : FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_NOT_READ));
+    }
+    if (count == 0U) {
+        const furnace_hmi_ui_string_id_t id = l->state == FURNACE_HMI_RUN_READ_UNAVAILABLE
+                                                  ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_UNAVAILABLE
+                                              : l->state == FURNACE_HMI_RUN_READ_FAILED
+                                                  ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_FAILED
+                                                  : FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_EMPTY;
+        return run_note(explorer->content, ui_string(id));
+    }
+    lv_obj_t *list = create_transparent_container(explorer->content);
+    if (list == NULL) {
+        return false;
+    }
+    lv_obj_set_width(list, lv_pct(100));
+    lv_obj_set_height(list, 1);
+    lv_obj_set_flex_grow(list, 1);
+    lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(list, OPERATOR_SPACE, LV_PART_MAIN);
+    lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+    for (uint8_t index = 0U; index < count; ++index) {
+        const furnace_hmi_controller_run_summary_t *s = &l->summaries[index];
+        char when[80];
+        char name[sizeof(((furnace_hmi_controller_run_summary_t *)0)->program_name)];
+        char outcome[64];
+        char duration[32];
+        char text[256];
+        run_started(explorer, s, when, sizeof(when));
+        run_name(s, name, sizeof(name));
+        run_outcome(s, outcome, sizeof(outcome));
+        run_duration(s->run_elapsed_ms, duration, sizeof(duration));
+        (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_ROW_FORMAT), name, outcome,
+                       duration);
+        if (!log_row(explorer, list, s->outcome == 0U ? FURNACE_HMI_ICON_PLAY : FURNACE_HMI_ICON_HISTORY, run_tone(s),
+                     when, text, OPERATOR_ACTION_OPEN_RUN_RECORD, (int)index)) {
+            return false;
+        }
+    }
+    if (l->stored > count) {
+        (void)snprintf(note, sizeof(note), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_MORE_FORMAT),
+                       (unsigned int)count, (unsigned int)l->stored);
+        if (!run_note(explorer->content, note)) {
+            return false;
+        }
+    }
+    const furnace_hmi_ui_string_id_t status = l->reading ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_UPDATING
+                                            : l->interrupted ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_INTERRUPTED
+                                            : l->state == FURNACE_HMI_RUN_READ_FAILED
+                                                ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY_FAILED
+                                                : FURNACE_HMI_UI_STRING_COUNT;
+    return status == FURNACE_HMI_UI_STRING_COUNT || run_note(explorer->content, ui_string(status));
+}
+
+/* A labelled fact of the open record, one per row of the facts column. */
+static bool run_fact(lv_obj_t *column, const char *label, const char *value)
+{
+    lv_obj_t *caption = create_label(column, label, &furnace_hmi_font_regular_13, OPERATOR_MUTED);
+    lv_obj_t *text = create_label(column, value, &furnace_hmi_font_regular_16, OPERATOR_TEXT);
+    if (caption == NULL || text == NULL) {
+        return false;
+    }
+    lv_obj_set_width(text, lv_pct(100));
+    lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
+    return true;
+}
+
+/* The trace as a chart: the setpoint, and the highest and lowest valid temperature per point. */
+static bool run_trace_chart(lv_obj_t *parent, const furnace_hmi_controller_run_record_t *r)
+{
+    const uint16_t count = r->trace_count < FURNACE_HMI_CONTROLLER_TRACE_POINTS ? r->trace_count
+                                                                                : FURNACE_HMI_CONTROLLER_TRACE_POINTS;
+    int32_t low = INT32_MAX;
+    int32_t high = INT32_MIN;
+    for (uint16_t index = 0U; index < count; ++index) {
+        const int16_t values[] = { r->trace[index].low, r->trace[index].high, r->trace[index].setpoint };
+        for (size_t v = 0U; v < sizeof(values) / sizeof(values[0]); ++v) {
+            if (values[v] != FURNACE_HMI_TRACE_NO_VALUE) {
+                low = values[v] < low ? values[v] : low;
+                high = values[v] > high ? values[v] : high;
+            }
+        }
+    }
+    if (count == 0U || low > high) {
+        return run_note(parent, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_EMPTY));
+    }
+    /* Whole 10 °C steps around the values (0.1 °C units). */
+    low = (low / 100 - (low < 0 ? 1 : 0)) * 100;
+    high = (high / 100 + 1) * 100;
+    lv_obj_t *chart = lv_chart_create(parent);
+    if (chart == NULL) {
+        return false;
+    }
+    operator_theme_panel(chart);
+    lv_obj_set_width(chart, lv_pct(100));
+    lv_obj_set_height(chart, 1);
+    lv_obj_set_flex_grow(chart, 1);
+    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+    lv_chart_set_point_count(chart, count > 1U ? count : 2U);
+    lv_chart_set_axis_range(chart, LV_CHART_AXIS_PRIMARY_Y, low, high);
+    lv_chart_set_div_line_count(chart, 5, 0);
+    lv_obj_set_style_line_color(chart, OPERATOR_GRAPH_GRID, LV_PART_MAIN);
+    lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR); /* no point markers */
+    lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
+    lv_chart_series_t *setpoint = lv_chart_add_series(chart, OPERATOR_PLANNED, LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_series_t *highest = lv_chart_add_series(chart, OPERATOR_THEME_AMBER, LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_series_t *lowest = lv_chart_add_series(chart, OPERATOR_MUTED, LV_CHART_AXIS_PRIMARY_Y);
+    if (setpoint == NULL || highest == NULL || lowest == NULL) {
+        return false;
+    }
+    for (uint16_t index = 0U; index < count; ++index) {
+        const furnace_hmi_controller_trace_point_t *p = &r->trace[index];
+        lv_chart_set_next_value(chart, setpoint, p->setpoint == FURNACE_HMI_TRACE_NO_VALUE ? LV_CHART_POINT_NONE : p->setpoint);
+        lv_chart_set_next_value(chart, highest, p->high == FURNACE_HMI_TRACE_NO_VALUE ? LV_CHART_POINT_NONE : p->high);
+        lv_chart_set_next_value(chart, lowest, p->low == FURNACE_HMI_TRACE_NO_VALUE ? LV_CHART_POINT_NONE : p->low);
+    }
+    if (count == 1U) {
+        lv_chart_set_next_value(chart, setpoint, LV_CHART_POINT_NONE);
+        lv_chart_set_next_value(chart, highest, LV_CHART_POINT_NONE);
+        lv_chart_set_next_value(chart, lowest, LV_CHART_POINT_NONE);
+    }
+    lv_chart_refresh(chart);
+    char range[64];
+    char from[16];
+    char to[16];
+    format_decicelsius(low, from, sizeof(from));
+    format_decicelsius(high, to, sizeof(to));
+    (void)snprintf(range, sizeof(range), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_REFERENCE_RANGE_FORMAT), from, to);
+    return create_label(parent, range, &furnace_hmi_font_regular_13, OPERATOR_MUTED) != NULL &&
+           create_label(parent, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_LEGEND), &furnace_hmi_font_regular_13,
+                        OPERATOR_MUTED) != NULL;
+}
+
+static void run_stage_result(uint8_t result, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t results[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_NOT_REACHED, FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_SKIPPED,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ACTIVE, FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_COMPLETED,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ALREADY_REACHED, FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ABANDONED,
+    };
+    if (result < sizeof(results) / sizeof(results[0])) {
+        copy_text_bounded(buffer, capacity, ui_string(results[result]));
+    } else {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_RESULT_FORMAT),
+                       (unsigned int)result);
+    }
+}
+
+static bool run_stage_rows(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list,
+                           const furnace_hmi_controller_run_record_t *r)
+{
+    if (r->stage_count == 0U) {
+        return run_note(list, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_NO_STAGES));
+    }
+    for (uint8_t index = 0U; index < r->stage_count && index < FURNACE_HMI_CONTROLLER_RUN_STAGES; ++index) {
+        const furnace_hmi_controller_run_stage_t *s = &r->stages[index];
+        char target[16];
+        char title[64];
+        char result[48];
+        char duration[32];
+        char deviation[16];
+        char detail[160];
+        format_decicelsius(s->target, target, sizeof(target));
+        if (s->kind == OPERATOR_RUN_STAGE_HEATING || s->kind == OPERATOR_RUN_STAGE_HOLD) {
+            (void)snprintf(title, sizeof(title),
+                           ui_string(s->kind == OPERATOR_RUN_STAGE_HEATING ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_HEATING_FORMAT
+                                                                          : FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_HOLD_FORMAT),
+                           (unsigned int)(index + 1U), target);
+        } else {
+            (void)snprintf(title, sizeof(title), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_OTHER_FORMAT),
+                           (unsigned int)(index + 1U), (unsigned int)s->kind);
+        }
+        run_stage_result(s->result, result, sizeof(result));
+        run_duration(s->finished_ms > s->entered_ms ? (uint64_t)(s->finished_ms - s->entered_ms) : 0U, duration,
+                     sizeof(duration));
+        format_decicelsius(s->max_deviation, deviation, sizeof(deviation));
+        (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_DETAIL_FORMAT), result,
+                       duration, deviation);
+        const operator_status_t tone = s->result == 5U ? OPERATOR_STATUS_FAULT
+                                     : s->result == 3U || s->result == 4U ? OPERATOR_STATUS_OK : OPERATOR_STATUS_NEUTRAL;
+        if (!log_row(explorer, list, s->kind == OPERATOR_RUN_STAGE_HOLD ? FURNACE_HMI_ICON_CLOCK : FURNACE_HMI_ICON_CHART,
+                     tone, title, detail, OPERATOR_ACTION_RUN_STAGE_ROW, (int)index)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool build_run_record(furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_controller_run_record_t *r = explorer->run_record;
+    char name[sizeof(((furnace_hmi_controller_run_summary_t *)0)->program_name)];
+    if (r != NULL && (explorer->simulated_responses || r->summary.sequence == explorer->run_record_open_sequence)) {
+        run_name(&r->summary, name, sizeof(name));
+    } else {
+        copy_text_bounded(name, sizeof(name), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY));
+    }
+    lv_obj_set_flex_flow(explorer->content, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(explorer->content, OPERATOR_SPACE, LV_PART_MAIN);
+    lv_obj_t *toolbar = run_toolbar(explorer, OPERATOR_ACTION_RUN_HISTORY, name);
+    if (toolbar == NULL) {
+        return false;
+    }
+    /* Until the host's record is the one asked for, the previous one is not shown as this one. */
+    const bool other = r != NULL && !explorer->simulated_responses &&
+                       r->summary.sequence != explorer->run_record_open_sequence;
+    if (r == NULL || other || r->reading || r->state != FURNACE_HMI_RUN_READ_DONE) {
+        const furnace_hmi_ui_string_id_t id = r == NULL || other || r->reading || r->state == FURNACE_HMI_RUN_READ_NONE
+                                                  ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_READING
+                                              : r->state == FURNACE_HMI_RUN_READ_NOT_FOUND
+                                                  ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_NOT_FOUND
+                                              : r->state == FURNACE_HMI_RUN_READ_UNAVAILABLE
+                                                  ? FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_UNAVAILABLE
+                                                  : FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_FAILED;
+        if (r != NULL && r->interrupted &&
+            !run_note(explorer->content, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_INTERRUPTED))) {
+            return false;
+        }
+        return run_note(explorer->content, ui_string(id));
+    }
+    /* Trace or Stages: two views of the one record. */
+    const struct {
+        furnace_hmi_ui_string_id_t text;
+        bool stages;
+    } views[] = { { FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE, false }, { FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGES, true } };
+    for (size_t index = 0U; index < sizeof(views) / sizeof(views[0]); ++index) {
+        lv_obj_t *button = create_page_button(explorer, toolbar, ui_string(views[index].text),
+                                              explorer->run_record_stages_view == views[index].stages
+                                                  ? OPERATOR_TONE_SELECTED : OPERATOR_TONE_QUIET,
+                                              OPERATOR_ACTION_RUN_RECORD_VIEW, views[index].stages ? 1 : 0);
+        if (button == NULL) {
+            return false;
+        }
+        lv_obj_set_width(button, 130);
+    }
+    lv_obj_t *columns = create_transparent_container(explorer->content);
+    if (columns == NULL) {
+        return false;
+    }
+    lv_obj_set_width(columns, lv_pct(100));
+    lv_obj_set_height(columns, 1);
+    lv_obj_set_flex_grow(columns, 1);
+    lv_obj_set_flex_flow(columns, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(columns, OPERATOR_SPACE, LV_PART_MAIN);
+    lv_obj_t *body = create_transparent_container(columns);
+    /* The facts beside the trace; the stages take the whole width. */
+    lv_obj_t *facts = explorer->run_record_stages_view ? NULL : create_panel(columns, false);
+    if (body == NULL || (facts == NULL && !explorer->run_record_stages_view)) {
+        return false;
+    }
+    lv_obj_set_width(body, 0);
+    lv_obj_set_flex_grow(body, 1);
+    lv_obj_set_height(body, lv_pct(100));
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(body, 4, LV_PART_MAIN);
+    if (explorer->run_record_stages_view) {
+        lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+        return run_stage_rows(explorer, body, r);
+    }
+    lv_obj_set_size(facts, 230, lv_pct(100));
+    lv_obj_set_flex_flow(facts, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(facts, 2, LV_PART_MAIN);
+    {
+        char interval[32];
+        char caption[96];
+        recording_duration_text(r->trace_interval_ms, interval, sizeof(interval));
+        (void)snprintf(caption, sizeof(caption), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_CAPTION_FORMAT), interval);
+        if (create_label(body, caption, &furnace_hmi_font_regular_13, OPERATOR_MUTED) == NULL || !run_trace_chart(body, r)) {
+            return false;
+        }
+    }
+    const furnace_hmi_controller_run_summary_t *s = &r->summary;
+    static const furnace_hmi_ui_string_id_t states[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_STATE_ACTIVE, FURNACE_HMI_UI_STRING_UI_LAB_RUN_STATE_ENDED,
+        FURNACE_HMI_UI_STRING_UI_LAB_RUN_STATE_CLOSED,
+    };
+    char started[80];
+    char outcome[64];
+    char elapsed[32];
+    char running[32];
+    char paused[32];
+    char start_temperature[24];
+    run_started(explorer, s, started, sizeof(started));
+    run_outcome(s, outcome, sizeof(outcome));
+    run_duration(s->run_elapsed_ms, elapsed, sizeof(elapsed));
+    run_duration(s->running_ms, running, sizeof(running));
+    run_duration(s->paused_ms, paused, sizeof(paused));
+    reference_text(start_temperature, sizeof(start_temperature), s->start_temperature);
+    return run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STARTED), started) &&
+           run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME), outcome) &&
+           run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_ELAPSED), elapsed) &&
+           run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_RUNNING_TIME), running) &&
+           run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_PAUSED_TIME), paused) &&
+           run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_START_TEMPERATURE), start_temperature) &&
+           (s->state < FURNACE_HMI_RUN_RECORD_ACTIVE || s->state > FURNACE_HMI_RUN_RECORD_CLOSED ||
+            run_fact(facts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STATE), ui_string(states[s->state - 1U])));
+}
+
+/* Open the listed record at index: the host reads it, or the labs' controller answers at once. */
+static void open_run_record(furnace_hmi_operator_screens_t *explorer, int index)
+{
+    const furnace_hmi_controller_run_records_t *l = explorer->run_records;
+    if (l == NULL || index < 0 || index >= (int)l->count || index >= (int)FURNACE_HMI_CONTROLLER_RUN_RECORDS) {
+        return;
+    }
+    const uint32_t sequence = l->summaries[index].sequence;
+    explorer->run_record_stages_view = false;
+    if (explorer->simulated_responses) {
+        simulate_run_record(explorer, sequence);
+    } else {
+        explorer->run_record_open_wanted = true;
+        explorer->run_record_open_sequence = sequence;
+    }
+    (void)furnace_hmi_operator_screens_navigate(explorer, FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD);
+}
+
 static bool build_device(furnace_hmi_operator_screens_t *explorer)
 {
     return device_build(explorer);
@@ -9839,6 +10425,9 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
     if (explorer->page != FURNACE_HMI_OPERATOR_PAGE_SETTINGS || explorer->settings_tab != OPERATOR_SETTINGS_TAB_RECORDING) {
         explorer->recording_tab_shown = false; /* WI-H13: the next opening reads the settings again */
     }
+    if (explorer->page != FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY) {
+        explorer->run_history_shown = false; /* WI-H13: likewise the run records */
+    }
     clear_modal(explorer);
     if (explorer->stage_dialog != NULL && lv_obj_is_valid(explorer->stage_dialog)) {
         lv_obj_delete(explorer->stage_dialog);
@@ -9954,6 +10543,10 @@ static bool build_page_body(furnace_hmi_operator_screens_t *explorer, furnace_hm
         return build_device(explorer);
     case FURNACE_HMI_OPERATOR_PAGE_SETTINGS:
         return build_settings(explorer);
+    case FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY:
+        return build_run_history(explorer);
+    case FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD:
+        return build_run_record(explorer);
     case FURNACE_HMI_OPERATOR_PAGE_COUNT:
         break;
     }
@@ -11752,6 +12345,21 @@ static void apply_action(
     case OPERATOR_ACTION_BACK_PROGRAMS:
         (void)furnace_hmi_operator_screens_navigate(explorer, FURNACE_HMI_OPERATOR_PAGE_PROGRAMS);
         break;
+    case OPERATOR_ACTION_RUN_HISTORY:
+        (void)furnace_hmi_operator_screens_navigate(explorer, FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY);
+        break;
+    case OPERATOR_ACTION_RUN_HISTORY_REFRESH:
+        explorer->run_records_read_wanted = !explorer->simulated_responses;
+        break;
+    case OPERATOR_ACTION_OPEN_RUN_RECORD:
+        open_run_record(explorer, value);
+        break;
+    case OPERATOR_ACTION_RUN_RECORD_VIEW:
+        explorer->run_record_stages_view = value == 1;
+        (void)rebuild_page(explorer);
+        break;
+    case OPERATOR_ACTION_RUN_STAGE_ROW:
+        break; /* a stage's record is shown in full on its row */
     case OPERATOR_ACTION_PROGRAM_LOADING:
         if (value >= 0 && program_listed(explorer, (size_t)value)) {
             explorer->selected_program = (uint8_t)value;
@@ -12933,6 +13541,7 @@ bool furnace_hmi_operator_screens_create(
     explorer->planning_reference = content->planning_reference;
     if (content->simulated_responses) {
         simulate_recording(explorer); /* WI-H13 */
+        simulate_run_records(explorer);
     }
     if (content->device_catalogue_known) {
         explorer->device_catalogue = content->device_catalogue;
@@ -13714,6 +14323,40 @@ bool furnace_hmi_operator_screens_take_recording_read(furnace_hmi_operator_scree
         return false;
     }
     explorer->recording_read_wanted = false;
+    return true;
+}
+
+bool furnace_hmi_operator_screens_set_run_records(furnace_hmi_operator_screens_t *explorer,
+                                                  const furnace_hmi_controller_run_records_t *records,
+                                                  const furnace_hmi_controller_run_record_t *record)
+{
+    if (explorer == NULL || explorer->root == NULL || records == NULL || record == NULL) {
+        return false;
+    }
+    explorer->run_records = records;
+    explorer->run_record = record;
+    if (explorer->page == FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY || explorer->page == FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD) {
+        return rebuild_page_keeping_modal(explorer);
+    }
+    return true;
+}
+
+bool furnace_hmi_operator_screens_take_run_records_read(furnace_hmi_operator_screens_t *explorer)
+{
+    if (explorer == NULL || !explorer->run_records_read_wanted) {
+        return false;
+    }
+    explorer->run_records_read_wanted = false;
+    return true;
+}
+
+bool furnace_hmi_operator_screens_take_run_record_open(furnace_hmi_operator_screens_t *explorer, uint32_t *sequence)
+{
+    if (explorer == NULL || sequence == NULL || !explorer->run_record_open_wanted) {
+        return false;
+    }
+    explorer->run_record_open_wanted = false;
+    *sequence = explorer->run_record_open_sequence;
     return true;
 }
 
