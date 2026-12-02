@@ -971,6 +971,16 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
         !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_LOG_FILTER_ALARMS) ||
         capture_frame(display, context, directory, "device-log-alarms") ||
         !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_ALL) ||
+        /* WI-H13-c: the Filters dialog, the log filtered, and the Summary. */
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTERS) ||
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_2) ||
+        capture_frame(display, context, directory, "device-log-filters") ||
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_APPLY) ||
+        capture_frame(display, context, directory, "device-log-filtered") ||
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR) ||
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY) ||
+        capture_frame(display, context, directory, "device-log-summary") ||
+        !tap(context, FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY) ||
         !tap_device_category(context, FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_INFO) ||
         capture_frame(display, context, directory, "device-info") ||
         !tap_row_text(context, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_SUPPORT_VALUE)) ||

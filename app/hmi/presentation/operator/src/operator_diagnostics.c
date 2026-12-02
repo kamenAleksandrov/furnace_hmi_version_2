@@ -30,7 +30,9 @@
 #define EVENT_COUNTER_WRITE_FAILED 32U
 
 #define RUN_CODES 39U
-#define FAULT_TRANSITIONS 9U
+#define FAULT_TRANSITIONS 11U /* 10, 11: a Continue's cover (WI-F03) */
+#define FAULT_CLASSES 5U
+#define FAULT_CONSEQUENCES 5U
 #define CONFIG_ACTIONS 14U /* 13, 14: CLOCK_SET applied and refused (M21-7e) */
 #define MEASUREMENT_STATES 6U
 #define SENSING_STATES 7U
@@ -154,6 +156,8 @@ static void fault_text(const furnace_hmi_controller_history_entry_t *e, char *bu
         FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_7,
         FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_8,
         FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_9,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_10,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_11,
     };
     char name[64];
     char state[32];
@@ -370,4 +374,95 @@ void operator_subsystem_detail(const furnace_hmi_controller_subsystem_t *s, char
         (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_DETAIL_FLAGS_FORMAT),
                        (unsigned int)s->detail);
     }
+}
+
+/* ---- WI-H13-c: the Summary and a fault entry's details ------------------------------------- */
+
+bool operator_history_same_event(const furnace_hmi_controller_history_entry_t *a,
+                                 const furnace_hmi_controller_history_entry_t *b)
+{
+    if (a->event_id != b->event_id || param(a, 0U) != param(b, 0U)) {
+        return false;
+    }
+    if (a->event_id == EVENT_FAULT) {
+        return param(a, 1U) == param(b, 1U) && param(a, 3U) == param(b, 3U);
+    }
+    if (a->event_id == EVENT_SENSOR_CHANNEL) {
+        return param(a, 1U) == param(b, 1U);
+    }
+    return true;
+}
+
+void operator_history_event_text(const furnace_hmi_controller_history_entry_t *e, char *buffer,
+                                 size_t capacity)
+{
+    char text[160];
+
+    if (e->event_id != EVENT_RUN) {
+        operator_history_text(e, buffer, capacity);
+        return;
+    }
+    /* The run's own text, without the run and stage numbers. */
+    const char *colon;
+
+    run_text(e, text, sizeof(text));
+    colon = strstr(text, ": ");
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_RUN_FORMAT),
+                   colon != NULL ? colon + 2 : text);
+}
+
+bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e, bool faults_usable,
+                                 bool complete, const furnace_hmi_fault_entry_t *faults, uint8_t fault_count,
+                                 char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t classes[FAULT_CLASSES] = {
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_0, FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_1,
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_2, FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_3,
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_4,
+    };
+    static const furnace_hmi_ui_string_id_t consequences[FAULT_CONSEQUENCES] = {
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_0, FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_1,
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_2, FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_3,
+        FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_4,
+    };
+    char class_text[32];
+    char consequence_text[32];
+    char now[96];
+    const uint32_t fault_class = param(e, 2U);
+    const uint32_t consequence = param(e, 4U);
+
+    if (e->event_id != EVENT_FAULT) {
+        return false;
+    }
+    if (fault_class < FAULT_CLASSES) {
+        (void)snprintf(class_text, sizeof(class_text), "%s", text_of(classes[fault_class]));
+    } else {
+        (void)snprintf(class_text, sizeof(class_text), text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_STATE_FORMAT),
+                       (unsigned int)fault_class);
+    }
+    if (consequence < FAULT_CONSEQUENCES) {
+        (void)snprintf(consequence_text, sizeof(consequence_text), "%s", text_of(consequences[consequence]));
+    } else {
+        (void)snprintf(consequence_text, sizeof(consequence_text),
+                       text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_STATE_FORMAT), (unsigned int)consequence);
+    }
+    /* Active versus historical: the controller's current entry of this fault and source, if any. */
+    (void)snprintf(now, sizeof(now), "%s",
+                   text_of(faults_usable && complete ? FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_NONE
+                                                     : FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN));
+    for (uint8_t i = 0U; faults_usable && i < fault_count; ++i) {
+        const furnace_hmi_fault_entry_t *f = &faults[i];
+
+        if (f->fault_id == param(e, 0U) && f->source == param(e, 1U)) {
+            (void)snprintf(now, sizeof(now),
+                           text_of(f->active    ? FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_ACTIVE_FORMAT
+                                   : f->latched ? FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_LATCHED_FORMAT
+                                                : FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_LISTED_FORMAT),
+                           (unsigned int)f->occurrences);
+            break;
+        }
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_DETAIL_FORMAT),
+                   (unsigned int)param(e, 1U), class_text, consequence_text, (int)(int32_t)param(e, 6U), now);
+    return true;
 }

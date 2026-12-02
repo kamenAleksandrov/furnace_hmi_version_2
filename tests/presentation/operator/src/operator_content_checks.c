@@ -2255,12 +2255,12 @@ static int diagnostics_checks(const char **failure)
     if (!page_says(FURNACE_HMI_UI_STRING_HEALTH_NOT_REPORTED)) {
         return failed(failure, "Health not yet reported is not said to be.", 901);
     }
-    if (furnace_hmi_operator_screens_take_history_read(&screens)) {
+    if (furnace_hmi_operator_screens_take_history_read(&screens, NULL)) {
         return failed(failure, "Health asks for a history read.", 902);
     }
     if (!open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_LOG) ||
-        !furnace_hmi_operator_screens_take_history_read(&screens) ||
-        furnace_hmi_operator_screens_take_history_read(&screens)) {
+        !furnace_hmi_operator_screens_take_history_read(&screens, NULL) ||
+        furnace_hmi_operator_screens_take_history_read(&screens, NULL)) {
         return failed(failure, "Opening the Device log does not ask once for the controller's history.", 903);
     }
     if (!page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_NOT_READ) ||
@@ -2354,7 +2354,7 @@ static int diagnostics_checks(const char **failure)
         return failed(failure, "A history not current is not said to be.", 914);
     }
     furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REFRESH)));
-    if (!furnace_hmi_operator_screens_take_history_read(&screens)) {
+    if (!furnace_hmi_operator_screens_take_history_read(&screens, NULL)) {
         return failed(failure, "Refresh does not ask for the history.", 915);
     }
 
@@ -2429,6 +2429,337 @@ int furnace_hmi_operator_diagnostics_check(lv_display_t *display, const char **f
     furnace_hmi_probe_settle();
     const int result = diagnostics_checks(failure);
 
+    furnace_hmi_operator_screens_destroy(&screens);
+    return result;
+}
+
+/* ---- WI-H13-c: the Device log's filters, summary and fault details --------------------------- */
+
+#define FILTER_NOW_MS INT64_C(1796040000000) /* 2026-11-30 12:00 UTC */
+#define FILTER_HOUR_MS INT64_C(3600000)
+
+/* A run entry (event 11) of run `run` with event code `code`, dated `hours_ago` before now. */
+static void filter_run_entry(uint16_t index, uint32_t boot, uint64_t mono_ms, uint32_t code, uint32_t run,
+                             uint8_t severity, int64_t hours_ago)
+{
+    history_entry(index, severity >= 2U ? 1U : 2U, boot, mono_ms, 11U, severity, 3U, 4U, code, 0U, 0U, run);
+    history_fixture.entries[index].wall_state = 1U;
+    history_fixture.entries[index].wall_ms = FILTER_NOW_MS - hours_ago * FILTER_HOUR_MS;
+}
+
+/* A fault entry (event 12): sensor fault 3 of channel 1 became active, critical, heating stopped, 123.4. */
+static void filter_fault_entry(uint16_t index, uint64_t mono_ms, int64_t hours_ago)
+{
+    static const uint32_t values[8] = {3U, 1U, 3U, 1U, 1U, 2U, 1234U, 17U};
+    furnace_hmi_controller_history_entry_t *e = &history_fixture.entries[index];
+
+    history_entry(index, 1U, 3U, mono_ms, 12U, 2U, 4U, 0U, 0U, 0U, 0U, 0U);
+    e->param_count = 8U;
+    for (uint8_t i = 0U; i < 8U; ++i) {
+        e->param_types[i] = 6U;
+        e->param_values[i] = values[i];
+    }
+    e->wall_state = 1U;
+    e->wall_ms = FILTER_NOW_MS - hours_ago * FILTER_HOUR_MS;
+}
+
+/* Newest first: start 3 (run 12 with a sensor fault twice, run 11), then start 2 (run 9 faulted). */
+static void filter_history(void)
+{
+    (void)memset(&history_fixture, 0, sizeof(history_fixture));
+    history_fixture.state = FURNACE_HMI_HISTORY_READ;
+    for (uint8_t log = 0U; log < 3U; ++log) {
+        history_fixture.logs[log].state = FURNACE_HMI_HISTORY_LOG_READ;
+    }
+    history_fixture.count = 8U;
+    filter_run_entry(0U, 3U, 9000000U, 18U, 12U, 0U, 1);  /* Run 12: completed */
+    filter_fault_entry(1U, 8000000U, 2);
+    filter_fault_entry(2U, 7000000U, 3);
+    filter_run_entry(3U, 3U, 6000000U, 1U, 12U, 0U, 4);   /* Run 12: started */
+    filter_run_entry(4U, 3U, 5000000U, 1U, 11U, 0U, 72);  /* Run 11: started, three days ago */
+    filter_run_entry(5U, 2U, 4000U, 20U, 9U, 3U, 240);    /* Run 9: faulted, ten days ago */
+    filter_run_entry(6U, 2U, 3000U, 1U, 9U, 0U, 240);     /* Run 9: started */
+    history_entry(7U, 1U, 2U, 1000U, 30U, 0U, 1U, 1U, 2U, 0U, 0U, 0U); /* a boot record, no date */
+    (void)memset(&health_fixture, 0, sizeof(health_fixture));
+    health_fixture.valid = true;
+    health_fixture.current = true;
+    health_fixture.boot_count = 3U;
+}
+
+static bool click_in(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *button = parent != NULL ? furnace_hmi_probe_button_with_text(parent, text) : NULL;
+
+    if (button == NULL) {
+        return false;
+    }
+    furnace_hmi_probe_click(button);
+    lv_refr_now(NULL);
+    return true;
+}
+
+static bool click_text(lv_obj_t *parent, furnace_hmi_ui_string_id_t id)
+{
+    return click_in(parent, furnace_hmi_ui_string(id));
+}
+
+/* Open Filters, tap each choice given (NULL ends), Apply; the read asked for is in *asked. */
+static bool apply_filters(furnace_hmi_history_filter_t *asked, const char *first, const char *second)
+{
+    (void)furnace_hmi_operator_screens_take_history_read(&screens, NULL);
+    if (!click_text(device_body(), FURNACE_HMI_UI_STRING_CTRL_LOG_FILTERS) || screens.modal == NULL ||
+        (first != NULL && !click_in(screens.modal, first)) || (second != NULL && !click_in(screens.modal, second)) ||
+        !click_text(screens.modal, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_APPLY) || screens.modal != NULL) {
+        return false;
+    }
+    (void)memset(asked, 0xA5, sizeof(*asked));
+    return furnace_hmi_operator_screens_take_history_read(&screens, asked) && give_diagnostics();
+}
+
+static bool clear_filters(furnace_hmi_history_filter_t *asked)
+{
+    (void)furnace_hmi_operator_screens_take_history_read(&screens, NULL);
+    if (!click_text(device_body(), FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR)) {
+        return false;
+    }
+    (void)memset(asked, 0xA5, sizeof(*asked));
+    return furnace_hmi_operator_screens_take_history_read(&screens, asked) && give_diagnostics();
+}
+
+static bool filter_is(const furnace_hmi_history_filter_t *f, uint8_t severity, uint32_t boot, uint64_t from_ms,
+                      uint64_t to_ms)
+{
+    return f->min_severity == severity && f->boot_id == boot && f->from_ms == from_ms && f->to_ms == to_ms;
+}
+
+static int log_filter_checks(const char **failure)
+{
+    static const furnace_hmi_operator_controller_clock_t clock = {.reported = true, .set = true, .wall_ms = FILTER_NOW_MS};
+    furnace_hmi_history_filter_t asked;
+    char text[160];
+    char fault[96];
+
+    filter_history();
+    if (!furnace_hmi_operator_screens_set_clock(&screens, &clock) || !give_diagnostics() ||
+        !open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_LOG) || !give_diagnostics()) {
+        return failed(failure, "The Device log could not be opened.", 1400);
+    }
+    if (!log_shows("Run 12: started") || !log_shows("Run 9: started") ||
+        page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR)) {
+        return failed(failure, "Without filters, every entry is not listed, or Clear is offered.", 1401);
+    }
+
+    /* Severity: asked of the controller and judged on what is shown. */
+    if (!apply_filters(&asked, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_2), NULL) ||
+        !filter_is(&asked, 2U, 0U, 0U, 0U)) {
+        return failed(failure, "Error or above does not ask the controller for errors and above.", 1402);
+    }
+    (void)snprintf(fault, sizeof(fault), "%s: %s", furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_3),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_1));
+    if (!log_shows(fault) || !log_shows("Run 9: faulted, heating stopped") || log_shows("Run 12: started")) {
+        return failed(failure, "Error or above does not list only errors and critical entries.", 1403);
+    }
+    if (!page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR) ||
+        !furnace_hmi_probe_tree_contains(device_body(), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_2))) {
+        return failed(failure, "The filters in use are not named above the list, with Clear.", 1404);
+    }
+    if (!clear_filters(&asked) || !filter_is(&asked, 0U, 0U, 0U, 0U) || !log_shows("Run 12: started") ||
+        page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR)) {
+        return failed(failure, "Clear does not read the whole history again and list everything.", 1405);
+    }
+
+    /* Controller start: this one and an earlier one, by the starts the history holds. */
+    if (!apply_filters(&asked, formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_FORMAT, 2U), NULL) ||
+        !filter_is(&asked, 0U, 2U, 0U, 0U)) {
+        return failed(failure, "An earlier controller start is not asked of the controller.", 1406);
+    }
+    if (!log_shows("Run 9: started") || log_shows("Run 12: started")) {
+        return failed(failure, "A controller start does not list only its entries.", 1407);
+    }
+    if (!clear_filters(&asked) ||
+        !apply_filters(&asked, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_THIS), NULL) ||
+        !filter_is(&asked, 0U, 3U, 0U, 0U) || log_shows("Run 9: started") || !log_shows("Run 11: started")) {
+        return failed(failure, "This start is not the start the controller reports.", 1408);
+    }
+
+    /* Run: from its first entry until the next run starts, in its controller start. */
+    if (!clear_filters(&asked) ||
+        !apply_filters(&asked, formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_FORMAT, 11U), NULL) ||
+        !filter_is(&asked, 0U, 3U, 5000000U, 5999999U)) {
+        return failed(failure, "A run is not asked as its start and its time until the next run.", 1409);
+    }
+    if (!log_shows("Run 11: started") || log_shows("Run 12: started") || log_shows(fault)) {
+        return failed(failure, "A run does not list only its entries.", 1410);
+    }
+    if (!clear_filters(&asked) ||
+        !apply_filters(&asked, formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_FORMAT, 12U), NULL) ||
+        !filter_is(&asked, 0U, 3U, 6000000U, UINT64_MAX) || !log_shows(fault) || !log_shows("Run 12: completed")) {
+        return failed(failure, "The newest run does not reach to the newest entries.", 1411);
+    }
+
+    /* Period: judged by the screens on the controller's clock; undated entries left out and said. */
+    if (!clear_filters(&asked) ||
+        !apply_filters(&asked, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD_1), NULL) ||
+        !filter_is(&asked, 0U, 0U, 0U, 0U)) {
+        return failed(failure, "A period is asked of the controller, which knows only monotonic ranges.", 1412);
+    }
+    if (!log_shows("Run 12: started") || log_shows("Run 11: started") ||
+        log_shows(formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_BOOT_FORMAT, 2U)) ||
+        !page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_UNDATED)) {
+        return failed(failure, "The last 24 hours do not list only the last day's entries, undated ones said.", 1413);
+    }
+
+    /* Summary: each event once with its count; its entries on a tap. */
+    if (!clear_filters(&asked) || !click_text(device_body(), FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY)) {
+        return failed(failure, "The Device log has no Summary.", 1414);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_ROW_FORMAT), fault, 2U);
+    if (!log_shows(text) || log_shows("Run 12: started")) {
+        return failed(failure, "Summary does not count repeats of one event, or names a run.", 1415);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, text));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_SEVERITY_2)) ||
+        !click_text(screens.modal, FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_SHOW) || !give_diagnostics()) {
+        return failed(failure, "A summarized event's details do not offer its entries.", 1416);
+    }
+    if (!log_shows(fault) || log_shows("Run 12: started") || !page_says(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR)) {
+        return failed(failure, "Show entries does not list only that event's entries, with Clear.", 1417);
+    }
+
+    /* Fault details: class, consequence, the recorded value, and whether it is a current fault. */
+    state.faults_known = true;
+    state.fault_count = 1U;
+    state.fault_total = 1U;
+    state.faults[0] = (furnace_hmi_fault_entry_t){.fault_id = 3U, .source = 1U, .active = true, .occurrences = 4U};
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !clear_filters(&asked)) {
+        return failed(failure, "The fault list could not be given.", 1418);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_3)) ||
+        !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_1)) ||
+        !modal_contains(formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_ACTIVE_FORMAT, 4U))) {
+        return failed(failure, "A fault entry's details do not give its class, consequence and current state.", 1419);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    /* Review 1: an outdated list, or one this HMI holds only in part, cannot say the fault is not current. */
+    state.faults_outdated = true;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {
+        return failed(failure, "The fault list could not be marked outdated.", 1422);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN))) {
+        return failed(failure, "An outdated fault list is used for a fault's current state.", 1423);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    state.faults_outdated = false;
+    state.faults[0].fault_id = 7U; /* the listed entry is another fault; the controller lists more */
+    state.fault_total = 20U;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {
+        return failed(failure, "The partial fault list could not be given.", 1424);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_UNKNOWN))) {
+        return failed(failure, "A fault missing from a partial list is called not current.", 1425);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    state.fault_count = 0U;
+    state.fault_total = 0U;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) || !give_diagnostics()) {
+        return failed(failure, "The fault list could not be emptied.", 1420);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, fault));
+    lv_refr_now(NULL);
+    if (screens.modal == NULL || !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_NOW_NONE))) {
+        return failed(failure, "A fault no longer current is not said to be historical.", 1421);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    return 0;
+}
+
+/* The labs' content: simulated answers, a valid clock and a short simulated log, newest first. */
+static void lab_content(void)
+{
+    static const furnace_hmi_operator_clock_t now = {2026U, 11U, 30U, 12U, 0U};
+    const int32_t minute = furnace_hmi_operator_clock_minute(&now);
+    static const struct {
+        int32_t ago;
+        uint8_t type;
+        uint8_t fault;
+    } events[] = {
+        {60, FURNACE_HMI_OPERATOR_LOG_PROGRAM_COMPLETED, 0U},
+        {200, FURNACE_HMI_OPERATOR_LOG_PROGRAM_STARTED, 0U},
+        {3000, FURNACE_HMI_OPERATOR_LOG_ALARM, FURNACE_HMI_FAULT_KIND_OVER_TEMPERATURE},
+        {3100, FURNACE_HMI_OPERATOR_LOG_PROGRAM_STARTED, 0U},
+        {20000, FURNACE_HMI_OPERATOR_LOG_LINK_LOST, 0U},
+    };
+
+    (void)memset(&content, 0, sizeof(content));
+    content.simulated_responses = true;
+    content.clock = now;
+    content.clock_known = true;
+    content.log_known = true;
+    for (size_t i = 0U; i < sizeof(events) / sizeof(events[0]); ++i) {
+        furnace_hmi_operator_log_event_t *e = &content.log_events[content.log_count++];
+
+        e->minute = minute - events[i].ago;
+        e->type = events[i].type;
+        e->fault = events[i].fault;
+        e->program = UINT8_MAX;
+        (void)snprintf(e->name, sizeof(e->name), "Lab program");
+    }
+}
+
+/* The labs: the simulated history has fault entries and two controller starts to filter by. */
+static int log_filter_lab_checks(const char **failure)
+{
+    char fault[96];
+
+    if (!open_device_tab(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_LOG) ||
+        !click_text(device_body(), FURNACE_HMI_UI_STRING_CTRL_LOG_FILTERS) || screens.modal == NULL ||
+        !modal_contains(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_THIS)) ||
+        !modal_contains(formatted(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_FORMAT, 41U))) {
+        return failed(failure, "The labs' Filters do not offer the simulated controller starts.", 1430);
+    }
+    if (!click_text(screens.modal, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_2) ||
+        !click_text(screens.modal, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_APPLY)) {
+        return failed(failure, "The labs' Filters could not be applied.", 1431);
+    }
+    (void)snprintf(fault, sizeof(fault), "%s: %s", furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_16),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_TRANSITION_1));
+    if (!log_shows(fault)) {
+        return failed(failure, "The labs' simulated alarm has no controller fault entry.", 1432);
+    }
+    return 0;
+}
+
+int furnace_hmi_operator_log_filters_check(lv_display_t *display, const char **failure)
+{
+    lv_display_set_resolution(display, 800, 480);
+    (void)memset(&content, 0, sizeof(content)); /* a controller */
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The operator screens could not be created.", 1399);
+    }
+    furnace_hmi_probe_settle();
+    int result = log_filter_checks(failure);
+
+    furnace_hmi_operator_screens_destroy(&screens);
+    if (result != 0) {
+        return result;
+    }
+    lab_content();
+    furnace_hmi_dashboard_state_initialize(&state);
+    ready_status();
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "The lab screens could not be created.", 1429);
+    }
+    furnace_hmi_probe_settle();
+    result = log_filter_lab_checks(failure);
     furnace_hmi_operator_screens_destroy(&screens);
     return result;
 }

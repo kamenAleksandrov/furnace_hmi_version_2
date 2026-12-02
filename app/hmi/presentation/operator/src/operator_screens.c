@@ -221,6 +221,14 @@ typedef enum {
     OPERATOR_ACTION_DEVICE_LOG_ALARMS,
     OPERATOR_ACTION_CONTROLLER_LOG_ENTRY,
     OPERATOR_ACTION_HISTORY_REFRESH,
+    /* WI-H13-c: the Device log's Filters dialog, Clear, the Summary view and a summarized event. */
+    OPERATOR_ACTION_LOG_FILTERS_OPEN,
+    OPERATOR_ACTION_LOG_FILTER_CHOOSE,
+    OPERATOR_ACTION_LOG_FILTERS_APPLY,
+    OPERATOR_ACTION_LOG_FILTERS_CLEAR,
+    OPERATOR_ACTION_LOG_SUMMARY,
+    OPERATOR_ACTION_LOG_SUMMARY_ENTRY,
+    OPERATOR_ACTION_LOG_SUMMARY_SHOW,
     OPERATOR_ACTION_MANUAL_START,
     OPERATOR_ACTION_MANUAL_STOP,
     OPERATOR_ACTION_MANUAL_EXIT,
@@ -6661,6 +6669,7 @@ static bool device_add_footer(
     }
     lv_obj_set_width(count_label, 0);
     lv_obj_set_flex_grow(count_label, 1);
+    lv_obj_set_height(count_label, lv_font_get_line_height(&furnace_hmi_font_regular_13));
     lv_label_set_long_mode(count_label, LV_LABEL_LONG_DOT);
 
     return create_pager(explorer, footer, explorer->device_page, page_count,
@@ -6928,8 +6937,20 @@ static void log_observation(furnace_hmi_operator_screens_t *explorer, const furn
  * filters of the lab's log, a heading per day on a valid clock or per controller start without
  * one, and what the read could not give said above the list (plan, M21-7c). */
 
-static bool controller_log_listed(const furnace_hmi_operator_screens_t *explorer,
-                                  const furnace_hmi_controller_history_entry_t *entry)
+/* A valid or adjusted wall clock (controller interface: wall_state VALID 1, ADJUSTED 2). */
+static bool controller_entry_dated(const furnace_hmi_controller_history_entry_t *entry)
+{
+    return entry->wall_state == 1U || entry->wall_state == 2U;
+}
+
+static int32_t controller_entry_minute(const furnace_hmi_controller_history_entry_t *entry)
+{
+    const int64_t minute = entry->wall_ms / 60000;
+    return minute > INT32_MAX ? INT32_MAX : minute < INT32_MIN ? INT32_MIN : (int32_t)minute;
+}
+
+static bool controller_log_in_group(const furnace_hmi_operator_screens_t *explorer,
+                                    const furnace_hmi_controller_history_entry_t *entry)
 {
     switch (explorer->log_filter) {
     case OPERATOR_LOG_ALL:
@@ -6945,16 +6966,155 @@ static bool controller_log_listed(const furnace_hmi_operator_screens_t *explorer
     }
 }
 
-/* A valid or adjusted wall clock (controller interface: wall_state VALID 1, ADJUSTED 2). */
-static bool controller_entry_dated(const furnace_hmi_controller_history_entry_t *entry)
+/* ---- WI-H13-c: the Device log's filters -------------------------------------------------------
+ * Severity, start and run are asked of the controller (take_history_read) and judged here too, so
+ * what is shown matches the filters while a read runs, and in the labs. The period is judged here
+ * only, on the controller's clock: an undated entry is left out and that is said. */
+
+#define OPERATOR_LOG_EVENT_RUN 11U
+static const int32_t log_period_minutes[4] = {0, 24 * 60, 7 * 24 * 60, 30 * 24 * 60};
+
+static bool log_filters_active(const furnace_hmi_operator_screens_t *explorer)
 {
-    return entry->wall_state == 1U || entry->wall_state == 2U;
+    const furnace_hmi_operator_log_filters_t *f = &explorer->log_filters;
+    return f->min_severity != 0U || f->period != 0U || f->boot_id != 0U || f->run_id != 0U || explorer->log_kind_set;
 }
 
-static int32_t controller_entry_minute(const furnace_hmi_controller_history_entry_t *entry)
+/* Every filter but the group and the period. */
+static bool log_passes_asked(const furnace_hmi_operator_screens_t *explorer,
+                             const furnace_hmi_controller_history_entry_t *entry)
 {
-    const int64_t minute = entry->wall_ms / 60000;
-    return minute > INT32_MAX ? INT32_MAX : minute < INT32_MIN ? INT32_MIN : (int32_t)minute;
+    const furnace_hmi_operator_log_filters_t *f = &explorer->log_filters;
+    if (entry->severity < f->min_severity) {
+        return false;
+    }
+    if (f->run_id != 0U) {
+        if (entry->boot_id != f->run_boot || entry->mono_ms < f->run_from_ms || entry->mono_ms > f->run_to_ms) {
+            return false;
+        }
+    }
+    else if (f->boot_id != 0U && entry->boot_id != f->boot_id) {
+        return false;
+    }
+    return !explorer->log_kind_set || operator_history_same_event(entry, &explorer->log_kind);
+}
+
+static bool log_passes_period(const furnace_hmi_operator_screens_t *explorer,
+                              const furnace_hmi_controller_history_entry_t *entry)
+{
+    const uint8_t period = explorer->log_filters.period;
+    if (period == 0U || period >= 4U) {
+        return true;
+    }
+    if (!controller_entry_dated(entry) || !explorer->clock_known) {
+        return false;
+    }
+    return controller_entry_minute(entry) >=
+           furnace_hmi_operator_clock_minute(&explorer->clock) - log_period_minutes[period];
+}
+
+static bool controller_log_listed(const furnace_hmi_operator_screens_t *explorer,
+                                  const furnace_hmi_controller_history_entry_t *entry)
+{
+    return controller_log_in_group(explorer, entry) && log_passes_asked(explorer, entry) &&
+           log_passes_period(explorer, entry);
+}
+
+/* The period left out an undated entry that every other filter lists: said above the list. */
+static bool log_undated_left_out(const furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_controller_history_t *history = explorer->history;
+    for (uint16_t i = 0U; explorer->log_filters.period != 0U && i < history->count &&
+                          i < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++i) {
+        const furnace_hmi_controller_history_entry_t *entry = &history->entries[i];
+        if (!controller_entry_dated(entry) && controller_log_in_group(explorer, entry) &&
+            log_passes_asked(explorer, entry)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* What the controller is asked to search for. */
+static furnace_hmi_history_filter_t log_controller_filter(const furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_operator_log_filters_t *f = &explorer->log_filters;
+    furnace_hmi_history_filter_t asked = {.min_severity = f->min_severity, .boot_id = f->boot_id};
+    if (f->run_id != 0U) {
+        asked.boot_id = f->run_boot;
+        asked.from_ms = f->run_from_ms;
+        asked.to_ms = f->run_to_ms;
+    }
+    return asked;
+}
+
+/* The controller start shown as "This start": the health report's, else the newest read. */
+static uint32_t log_this_start(const furnace_hmi_operator_screens_t *explorer)
+{
+    if (explorer->health != NULL && explorer->health->valid) {
+        return explorer->health->boot_count;
+    }
+    return explorer->log_start_count > 0U ? explorer->log_starts[0] : 0U;
+}
+
+/*
+ * The starts and runs the Filters offer, learnt from a read of every start and severity (a
+ * filtered read would narrow them): the newest starts, and the newest runs by their first entry.
+ */
+static void log_learn_choices(furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_controller_history_t *history = explorer->history;
+    if (history == NULL || history->state != FURNACE_HMI_HISTORY_READ || history->filter.min_severity != 0U ||
+        history->filter.boot_id != 0U) {
+        return;
+    }
+    explorer->log_start_count = 0U;
+    explorer->log_run_count = 0U;
+    /* Newest first: a start or run is met at its newest entry; a run's first entry is its oldest. */
+    for (uint16_t i = 0U; i < history->count && i < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++i) {
+        const furnace_hmi_controller_history_entry_t *entry = &history->entries[i];
+        bool known = false;
+        for (uint8_t s = 0U; s < explorer->log_start_count; ++s) {
+            known = known || explorer->log_starts[s] == entry->boot_id;
+        }
+        if (!known && explorer->log_start_count < FURNACE_HMI_OPERATOR_LOG_CHOICES) {
+            explorer->log_starts[explorer->log_start_count++] = entry->boot_id;
+        }
+        if (entry->event_id != OPERATOR_LOG_EVENT_RUN || entry->param_count < 4U || entry->param_values[3] == 0U) {
+            continue;
+        }
+        const uint32_t run = entry->param_values[3];
+        known = false;
+        for (uint8_t r = 0U; r < explorer->log_run_count; ++r) {
+            furnace_hmi_operator_log_run_t *seen = &explorer->log_runs[r];
+            if (seen->run_id == run && seen->boot_id == entry->boot_id) {
+                seen->from_ms = entry->mono_ms < seen->from_ms ? entry->mono_ms : seen->from_ms;
+                known = true;
+            }
+        }
+        if (!known && explorer->log_run_count < FURNACE_HMI_OPERATOR_LOG_CHOICES) {
+            explorer->log_runs[explorer->log_run_count++] =
+                (furnace_hmi_operator_log_run_t){.run_id = run, .boot_id = entry->boot_id, .from_ms = entry->mono_ms};
+        }
+    }
+}
+
+/* Run r of the offered ones as a filter: until the next newer run of its start begins, else open. */
+static void log_choose_run(furnace_hmi_operator_screens_t *explorer, furnace_hmi_operator_log_filters_t *f, uint8_t r)
+{
+    const furnace_hmi_operator_log_run_t *run = &explorer->log_runs[r];
+    f->run_id = run->run_id;
+    f->run_boot = run->boot_id;
+    f->run_from_ms = run->from_ms;
+    f->run_to_ms = UINT64_MAX;
+    for (uint8_t n = 0U; n < explorer->log_run_count; ++n) {
+        const furnace_hmi_operator_log_run_t *other = &explorer->log_runs[n];
+        if (other->boot_id == run->boot_id && other->from_ms > run->from_ms &&
+            other->from_ms - 1U < f->run_to_ms) {
+            f->run_to_ms = other->from_ms - 1U;
+        }
+    }
+    f->boot_id = 0U;
 }
 
 /* Entries under one heading: one day on a valid clock, or one controller start without one. */
@@ -7036,11 +7196,14 @@ static bool controller_log_heading(furnace_hmi_operator_screens_t *explorer, lv_
     return true;
 }
 
-static bool controller_log_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list, uint16_t index)
+static operator_status_t controller_severity_tone(uint8_t severity)
 {
-    const furnace_hmi_controller_history_entry_t *entry = &explorer->history->entries[index];
-    const operator_status_t tone = entry->severity >= OPERATOR_DIAG_SEVERITY_ERROR ? OPERATOR_STATUS_FAULT
-        : entry->severity == OPERATOR_DIAG_SEVERITY_WARNING ? OPERATOR_STATUS_DUE : OPERATOR_STATUS_NEUTRAL;
+    return severity >= OPERATOR_DIAG_SEVERITY_ERROR ? OPERATOR_STATUS_FAULT
+         : severity == OPERATOR_DIAG_SEVERITY_WARNING ? OPERATOR_STATUS_DUE : OPERATOR_STATUS_NEUTRAL;
+}
+
+static furnace_hmi_icon_t controller_entry_icon(const furnace_hmi_controller_history_entry_t *entry)
+{
     furnace_hmi_icon_t icon = FURNACE_HMI_ICON_POWER;
     switch (entry->category) {
     case OPERATOR_DIAG_CATEGORY_RUN:
@@ -7063,11 +7226,70 @@ static bool controller_log_row(furnace_hmi_operator_screens_t *explorer, lv_obj_
     default:
         break;
     }
+    return icon;
+}
+
+static bool controller_log_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list, uint16_t index)
+{
+    const furnace_hmi_controller_history_entry_t *entry = &explorer->history->entries[index];
     char time_text[24];
     char text[160];
     controller_entry_when(explorer, entry, time_text, sizeof(time_text));
     operator_history_text(entry, text, sizeof(text));
-    return log_row(explorer, list, icon, tone, time_text, text, OPERATOR_ACTION_CONTROLLER_LOG_ENTRY, (int)index);
+    return log_row(explorer, list, controller_entry_icon(entry), controller_severity_tone(entry->severity), time_text,
+                   text, OPERATOR_ACTION_CONTROLLER_LOG_ENTRY, (int)index);
+}
+
+/* ---- WI-H13-c: the Summary: each event of the listed entries once ------------------------------ */
+
+typedef struct {
+    uint16_t count;
+    uint16_t newest; /* entry indexes; newest first, so the first met is the newest */
+    uint16_t oldest;
+    uint8_t severity;
+} operator_log_kind_t;
+
+/* The listed entries' events, newest event first; returns how many. */
+static uint16_t log_summarize(const furnace_hmi_operator_screens_t *explorer, operator_log_kind_t *kinds)
+{
+    const furnace_hmi_controller_history_t *history = explorer->history;
+    uint16_t count = 0U;
+    for (uint16_t i = 0U; i < history->count && i < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++i) {
+        const furnace_hmi_controller_history_entry_t *entry = &history->entries[i];
+        if (!controller_log_listed(explorer, entry)) {
+            continue;
+        }
+        uint16_t k = 0U;
+        while (k < count && !operator_history_same_event(entry, &history->entries[kinds[k].newest])) {
+            ++k;
+        }
+        if (k == count) {
+            kinds[count++] = (operator_log_kind_t){.count = 0U, .newest = i, .oldest = i, .severity = 0U};
+        }
+        kinds[k].count++;
+        kinds[k].oldest = i;
+        kinds[k].severity = entry->severity > kinds[k].severity ? entry->severity : kinds[k].severity;
+    }
+    return count;
+}
+
+static bool log_summary_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list, const operator_log_kind_t *kind)
+{
+    const furnace_hmi_controller_history_entry_t *entry = &explorer->history->entries[kind->newest];
+    char time_text[24];
+    char event[160];
+    char text[192];
+    controller_entry_when(explorer, entry, time_text, sizeof(time_text));
+    operator_history_event_text(entry, event, sizeof(event));
+    if (kind->count == 1U) {
+        (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_ROW_ONCE_FORMAT), event);
+    }
+    else {
+        (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_ROW_FORMAT), event,
+                       (unsigned int)kind->count);
+    }
+    return log_row(explorer, list, controller_entry_icon(entry), controller_severity_tone(kind->severity), time_text,
+                   text, OPERATOR_ACTION_LOG_SUMMARY_ENTRY, (int)kind->newest);
 }
 
 static const char *controller_log_name(uint8_t log)
@@ -7130,9 +7352,139 @@ static void controller_log_notes(const furnace_hmi_operator_screens_t *explorer,
 #undef OPERATOR_NOTE
 }
 
+/* The texts of the tiles of the Filters dialog (row: 0 severity, 1 start, 2 run, 3 period). */
+static const furnace_hmi_ui_string_id_t log_severity_ids[4] = {
+    FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_0, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_1,
+    FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_2, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY_3,
+};
+static const furnace_hmi_ui_string_id_t log_period_ids[4] = {
+    FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD_0, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD_1,
+    FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD_2, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD_3,
+};
+
+/* A start's name: "This start" for the controller's current one, else "Start <n>". */
+static void log_start_text(const furnace_hmi_operator_screens_t *explorer, uint32_t boot, char *buffer,
+                           size_t capacity)
+{
+    if (boot == log_this_start(explorer)) {
+        (void)snprintf(buffer, capacity, "%s", ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_THIS));
+    }
+    else {
+        (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_FORMAT),
+                       (unsigned int)boot);
+    }
+}
+
+/* "Showing: Error or above, Start 2, ..." of the filters in use. */
+static void log_filters_text(const furnace_hmi_operator_screens_t *explorer, char *buffer, size_t capacity)
+{
+    const furnace_hmi_operator_log_filters_t *f = &explorer->log_filters;
+    char parts[224];
+    char part[160];
+    size_t used = 0U;
+    parts[0] = '\0';
+#define OPERATOR_PART(text)                                                                             \
+    do {                                                                                                \
+        const int written = snprintf(parts + used, sizeof(parts) - used, "%s%s", used > 0U ? ", " : "", \
+                                     (text));                                                           \
+        used = written < 0 ? used : (size_t)written >= sizeof(parts) - used ? sizeof(parts) - 1U        \
+                                                                            : used + (size_t)written;   \
+    } while (0)
+    if (f->min_severity != 0U && f->min_severity < 4U) {
+        OPERATOR_PART(ui_string(log_severity_ids[f->min_severity]));
+    }
+    if (f->run_id != 0U) {
+        (void)snprintf(part, sizeof(part), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_FORMAT),
+                       (unsigned int)f->run_id);
+        OPERATOR_PART(part);
+    }
+    else if (f->boot_id != 0U) {
+        log_start_text(explorer, f->boot_id, part, sizeof(part));
+        OPERATOR_PART(part);
+    }
+    if (f->period != 0U && f->period < 4U) {
+        OPERATOR_PART(ui_string(log_period_ids[f->period]));
+    }
+    if (explorer->log_kind_set) {
+        operator_history_event_text(&explorer->log_kind, part, sizeof(part));
+        OPERATOR_PART(part);
+    }
+#undef OPERATOR_PART
+    (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_ACTIVE_FORMAT), parts);
+}
+
+/* A compact toolbar or footer button: semibold 14, centred, dotted when it does not fit. */
+static void log_compact_button(lv_obj_t *button)
+{
+    lv_obj_set_style_pad_hor(button, 6, LV_PART_MAIN);
+    lv_obj_t *label = lv_obj_get_child(button, 0);
+    if (label != NULL && lv_obj_check_type(label, &lv_label_class)) {
+        lv_obj_set_style_text_font(label, &furnace_hmi_font_semibold_14, LV_PART_MAIN);
+        lv_obj_set_size(label, lv_pct(100), lv_font_get_line_height(&furnace_hmi_font_semibold_14));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    }
+}
+
+/* The Summary's page: one row per event, as many rows as fit; returns the page count. */
+static bool log_build_summary(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list, uint16_t *listed,
+                              uint16_t *page_count)
+{
+    static operator_log_kind_t kinds[FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY];
+    const uint16_t count = log_summarize(explorer, kinds);
+    const int32_t fit = (lv_obj_get_content_height(list) + OPERATOR_LOG_GAP) / (OPERATOR_LOG_ROW + OPERATOR_LOG_GAP);
+    const uint16_t per_page = fit > 0 ? (uint16_t)fit : 1U;
+    *listed = count;
+    *page_count = count == 0U ? 1U : (uint16_t)((count + per_page - 1U) / per_page);
+    if (explorer->device_page >= *page_count) {
+        explorer->device_page = (uint8_t)(*page_count - 1U);
+    }
+    for (uint16_t k = (uint16_t)(explorer->device_page * per_page); k < count && k < (explorer->device_page + 1U) * per_page;
+         ++k) {
+        if (!log_summary_row(explorer, list, &kinds[k])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool log_build_entries(furnace_hmi_operator_screens_t *explorer, lv_obj_t *list, uint16_t *listed,
+                              uint16_t *page_count)
+{
+    const furnace_hmi_controller_history_t *history = explorer->history;
+    static uint8_t pages[FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY];
+    *page_count = controller_log_paginate(explorer, lv_obj_get_content_height(list), pages);
+    if (explorer->device_page >= *page_count) {
+        explorer->device_page = (uint8_t)(*page_count - 1U);
+    }
+    *listed = 0U;
+    int64_t group = INT64_MIN;
+    for (uint16_t index = 0U; index < history->count && index < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++index) {
+        const furnace_hmi_controller_history_entry_t *entry = &history->entries[index];
+        if (!controller_log_listed(explorer, entry)) {
+            continue;
+        }
+        ++*listed;
+        if (pages[index] != explorer->device_page) {
+            continue;
+        }
+        if (controller_log_group(entry) != group) {
+            group = controller_log_group(entry);
+            if (!controller_log_heading(explorer, list, entry)) {
+                return false;
+            }
+        }
+        if (!controller_log_row(explorer, list, index)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body)
 {
     const furnace_hmi_controller_history_t *history = explorer->history;
+    log_learn_choices(explorer);
     lv_obj_t *toolbar = create_transparent_container(body);
     if (toolbar == NULL) {
         return false;
@@ -7151,17 +7503,21 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
         }
         lv_obj_set_width(button, 0);
         lv_obj_set_flex_grow(button, 1);
-        lv_obj_set_style_pad_hor(button, 6, LV_PART_MAIN);
-        lv_obj_t *label = lv_obj_get_child(button, 0);
-        if (label != NULL && lv_obj_check_type(label, &lv_label_class)) {
-            lv_obj_set_style_text_font(label, &furnace_hmi_font_semibold_14, LV_PART_MAIN);
-            lv_obj_set_size(label, lv_pct(100), lv_font_get_line_height(&furnace_hmi_font_semibold_14));
-            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        }
+        log_compact_button(button);
     }
-    char notes[256];
+    char notes[320];
     controller_log_notes(explorer, notes, sizeof(notes));
+    if (explorer->log_filters.period != 0U && !explorer->clock_known) {
+        /* Review 5: the clock became unknown after the period was chosen: nothing can be judged. */
+        const size_t used = strlen(notes);
+        (void)snprintf(notes + used, sizeof(notes) - used, "%s%s", used > 0U ? " " : "",
+                       ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_NO_CLOCK));
+    }
+    else if (log_undated_left_out(explorer)) {
+        const size_t used = strlen(notes);
+        (void)snprintf(notes + used, sizeof(notes) - used, "%s%s", used > 0U ? " " : "",
+                       ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_UNDATED));
+    }
     if (notes[0] != '\0') {
         lv_obj_t *note = create_label(body, notes, &furnace_hmi_font_regular_13, OPERATOR_MUTED);
         if (note == NULL) {
@@ -7169,6 +7525,28 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
         }
         lv_obj_set_width(note, lv_pct(100));
         lv_label_set_long_mode(note, LV_LABEL_LONG_DOT);
+    }
+    if (log_filters_active(explorer)) {
+        char showing[288];
+        log_filters_text(explorer, showing, sizeof(showing));
+        lv_obj_t *line = create_transparent_container(body);
+        lv_obj_t *label = line != NULL ? create_label(line, showing, &furnace_hmi_font_semibold_14, OPERATOR_TEXT) : NULL;
+        lv_obj_t *clear = label != NULL
+            ? create_page_button(explorer, line, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_CLEAR),
+                                 OPERATOR_TONE_QUIET, OPERATOR_ACTION_LOG_FILTERS_CLEAR, 0)
+            : NULL;
+        if (clear == NULL) {
+            return false;
+        }
+        lv_obj_set_size(line, lv_pct(100), 48);
+        lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(line, 8, LV_PART_MAIN);
+        lv_obj_set_width(label, 0);
+        lv_obj_set_flex_grow(label, 1);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(clear, 92, 48);
+        log_compact_button(clear);
     }
     lv_obj_t *list = create_transparent_container(body);
     lv_obj_t *footer = create_transparent_container(body);
@@ -7187,31 +7565,11 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
     lv_obj_set_style_pad_column(footer, 8, LV_PART_MAIN);
     lv_obj_update_layout(explorer->root);
 
-    static uint8_t pages[FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY];
-    const uint16_t page_count = controller_log_paginate(explorer, lv_obj_get_content_height(list), pages);
-    if (explorer->device_page >= page_count) {
-        explorer->device_page = (uint8_t)(page_count - 1U);
-    }
     uint16_t listed = 0U;
-    int64_t group = INT64_MIN;
-    for (uint16_t index = 0U; index < history->count && index < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++index) {
-        const furnace_hmi_controller_history_entry_t *entry = &history->entries[index];
-        if (!controller_log_listed(explorer, entry)) {
-            continue;
-        }
-        ++listed;
-        if (pages[index] != explorer->device_page) {
-            continue;
-        }
-        if (controller_log_group(entry) != group) {
-            group = controller_log_group(entry);
-            if (!controller_log_heading(explorer, list, entry)) {
-                return false;
-            }
-        }
-        if (!controller_log_row(explorer, list, index)) {
-            return false;
-        }
+    uint16_t page_count = 1U;
+    if (!(explorer->log_summary ? log_build_summary(explorer, list, &listed, &page_count)
+                                : log_build_entries(explorer, list, &listed, &page_count))) {
+        return false;
     }
     if (listed == 0U) {
         const furnace_hmi_ui_string_id_t empty = explorer->log_filter == OPERATOR_LOG_MAINTENANCE
@@ -7225,12 +7583,25 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
         }
     }
     char count[64];
-    (void)snprintf(count, sizeof(count), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_LOG_EVENT_COUNT_FORMAT),
+    (void)snprintf(count, sizeof(count),
+                   ui_string(explorer->log_summary ? FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_COUNT_FORMAT
+                                                   : FURNACE_HMI_UI_STRING_UI_LAB_LOG_EVENT_COUNT_FORMAT),
                    (unsigned)listed,
                    explorer->state != NULL && explorer->state->availability == FURNACE_HMI_STATE_AVAILABILITY_STALE
                        ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DEVICE_LAST_KNOWN_SUFFIX) : "");
     lv_obj_t *count_label = create_label(footer, count, &furnace_hmi_font_regular_13, OPERATOR_MUTED);
-    lv_obj_t *refresh = count_label != NULL
+    const furnace_hmi_operator_log_filters_t *f = &explorer->log_filters;
+    const bool filtered = f->min_severity != 0U || f->period != 0U || f->boot_id != 0U || f->run_id != 0U;
+    lv_obj_t *filters = count_label != NULL
+        ? create_page_button(explorer, footer, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTERS),
+                             filtered ? OPERATOR_TONE_SELECTED : OPERATOR_TONE_QUIET, OPERATOR_ACTION_LOG_FILTERS_OPEN, 0)
+        : NULL;
+    lv_obj_t *summary = filters != NULL
+        ? create_page_button(explorer, footer, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY),
+                             explorer->log_summary ? OPERATOR_TONE_SELECTED : OPERATOR_TONE_QUIET,
+                             OPERATOR_ACTION_LOG_SUMMARY, 0)
+        : NULL;
+    lv_obj_t *refresh = summary != NULL
         ? create_page_button(explorer, footer, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REFRESH),
                              OPERATOR_TONE_QUIET, OPERATOR_ACTION_HISTORY_REFRESH, 0)
         : NULL;
@@ -7239,7 +7610,14 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
     }
     lv_obj_set_width(count_label, 0);
     lv_obj_set_flex_grow(count_label, 1);
-    lv_obj_set_width(refresh, 104);
+    lv_obj_set_height(count_label, lv_font_get_line_height(&furnace_hmi_font_regular_13));
+    lv_label_set_long_mode(count_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(filters, 96);
+    lv_obj_set_width(summary, 96);
+    lv_obj_set_width(refresh, 96);
+    log_compact_button(filters);
+    log_compact_button(summary);
+    log_compact_button(refresh);
     return create_pager(explorer, footer, explorer->device_page, page_count,
                         OPERATOR_ACTION_DEVICE_PREVIOUS, OPERATOR_ACTION_DEVICE_NEXT, OPERATOR_EDGE_TOP) != NULL;
 }
@@ -7282,6 +7660,38 @@ static uint32_t simulated_run_code(uint8_t type)
     }
 }
 
+/* WI-H13-c: the controller fault of a simulated alarm (furnace fault IDs), 0 when none, and its class. */
+static uint8_t simulated_fault_id(uint8_t kind)
+{
+    static const uint8_t ids[FURNACE_HMI_FAULT_KIND_COUNT] = {
+        [FURNACE_HMI_FAULT_KIND_OVER_TEMPERATURE] = 16U, /* Over-temperature, critical */
+        [FURNACE_HMI_FAULT_KIND_TARGET_NOT_REACHED] = 11U,
+        [FURNACE_HMI_FAULT_KIND_DOOR_OPEN] = 6U,         /* Heating interlock */
+        [FURNACE_HMI_FAULT_KIND_SENSOR] = 3U,            /* critical */
+    };
+    return kind < FURNACE_HMI_FAULT_KIND_COUNT ? ids[kind] : 0U;
+}
+
+static furnace_hmi_controller_history_entry_t *simulated_entry(furnace_hmi_controller_history_t *history,
+                                                               const furnace_hmi_operator_log_event_t *event,
+                                                               uint32_t sequence, int32_t split, int32_t oldest,
+                                                               int32_t newer_start)
+{
+    if (history->count >= FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY) {
+        return NULL;
+    }
+    furnace_hmi_controller_history_entry_t *entry = &history->entries[history->count++];
+    const bool newer = event->minute >= split;
+    (void)memset(entry, 0, sizeof(*entry));
+    /* Two controller starts: the older half of the log in the earlier one (WI-H13-c). */
+    entry->boot_id = newer ? SIMULATED_BOOT : SIMULATED_BOOT - 1U;
+    entry->log_sequence = sequence;
+    entry->mono_ms = (uint64_t)(event->minute - (newer ? newer_start : oldest)) * 60000U;
+    entry->wall_state = 1U;
+    entry->wall_ms = (int64_t)event->minute * 60000;
+    return entry;
+}
+
 static void simulate_history(furnace_hmi_operator_screens_t *explorer)
 {
     furnace_hmi_controller_history_t *history = &explorer->simulated_history;
@@ -7294,45 +7704,67 @@ static void simulate_history(furnace_hmi_operator_screens_t *explorer)
     for (uint16_t index = 0U; index < explorer->log_count; ++index) {
         run += simulated_run_start(explorer->log_events[index].type) ? 1U : 0U;
     }
+    const int32_t newest = explorer->log_count > 0U ? explorer->log_events[0].minute : 0;
     const int32_t oldest = explorer->log_count > 0U ? explorer->log_events[explorer->log_count - 1U].minute : 0;
+    const int32_t split = oldest + (newest - oldest) / 2;
+    int32_t newer_start = newest;
+    for (uint16_t index = 0U; index < explorer->log_count; ++index) {
+        if (explorer->log_events[index].minute >= split) {
+            newer_start = explorer->log_events[index].minute;
+        }
+    }
     /* Newest first: an event belongs to the newest run started at or before it. */
     for (uint16_t index = 0U; index < explorer->log_count; ++index) {
         const furnace_hmi_operator_log_event_t *event = &explorer->log_events[index];
         const uint32_t code = simulated_run_code(event->type);
+        const uint32_t sequence = (uint32_t)(explorer->log_count - index);
         const bool link = event->type == FURNACE_HMI_OPERATOR_LOG_LINK_LOST ||
                           event->type == FURNACE_HMI_OPERATOR_LOG_LINK_RESTORED ||
                           event->type == FURNACE_HMI_OPERATOR_LOG_DISPLAY_STARTED;
-        if ((code != 0U || link) && history->count < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY) {
-            furnace_hmi_controller_history_entry_t *entry = &history->entries[history->count++];
-            entry->boot_id = SIMULATED_BOOT;
-            entry->log_sequence = (uint32_t)(explorer->log_count - index);
-            entry->mono_ms = (uint64_t)(event->minute - oldest) * 60000U;
-            entry->wall_state = 1U;
-            entry->wall_ms = (int64_t)event->minute * 60000;
-            if (code != 0U) {
-                entry->event_id = 11U;
-                entry->category = OPERATOR_DIAG_CATEGORY_RUN;
-                entry->severity = code == 20U ? 3U : 0U; /* RUN_FAULTED is CRITICAL */
-                entry->param_count = 4U;
-                entry->param_types[0] = 6U;
-                entry->param_values[0] = code;
-                entry->param_types[1] = 2U;
-                entry->param_types[2] = 1U;
-                entry->param_values[2] = code == 1U ? run : 0U; /* RUN_STARTED: the run ID */
-                entry->param_types[3] = 6U;
-                entry->param_values[3] = run;
-            }
-            else {
-                entry->event_id = 15U;
-                entry->category = OPERATOR_DIAG_CATEGORY_COMM;
-                entry->severity = event->type == FURNACE_HMI_OPERATOR_LOG_LINK_LOST ? OPERATOR_DIAG_SEVERITY_WARNING : 0U;
-                entry->param_count = 2U;
-                entry->param_types[0] = 2U;
-                entry->param_values[0] = event->type == FURNACE_HMI_OPERATOR_LOG_LINK_LOST ? 0U : 1U;
-                entry->param_types[1] = 6U;
-            }
+        furnace_hmi_controller_history_entry_t *entry =
+            code != 0U || link ? simulated_entry(history, event, sequence, split, oldest, newer_start) : NULL;
+        if (entry != NULL && code != 0U) {
+            entry->event_id = 11U;
+            entry->category = OPERATOR_DIAG_CATEGORY_RUN;
+            entry->severity = code == 20U ? 3U : 0U; /* RUN_FAULTED is CRITICAL */
+            entry->param_count = 4U;
+            entry->param_types[0] = 6U;
+            entry->param_values[0] = code;
+            entry->param_types[1] = 2U;
+            entry->param_types[2] = 1U;
+            entry->param_values[2] = code == 1U ? run : 0U; /* RUN_STARTED: the run ID */
+            entry->param_types[3] = 6U;
+            entry->param_values[3] = run;
+        }
+        else if (entry != NULL) {
+            entry->event_id = 15U;
+            entry->category = OPERATOR_DIAG_CATEGORY_COMM;
+            entry->severity = event->type == FURNACE_HMI_OPERATOR_LOG_LINK_LOST ? OPERATOR_DIAG_SEVERITY_WARNING : 0U;
+            entry->param_count = 2U;
+            entry->param_types[0] = 2U;
+            entry->param_values[0] = event->type == FURNACE_HMI_OPERATOR_LOG_LINK_LOST ? 0U : 1U;
+            entry->param_types[1] = 6U;
+        }
+        if (entry != NULL) {
             /* The controller's logs: errors to the critical log, the rest to the general log. */
             entry->log = entry->severity >= OPERATOR_DIAG_SEVERITY_ERROR ? 1U : 2U;
+        }
+        /* WI-H13-c: an alarm's fault became active just before the run faulted: critical or recoverable. */
+        const uint8_t fault = event->type == FURNACE_HMI_OPERATOR_LOG_ALARM ? simulated_fault_id(event->fault) : 0U;
+        furnace_hmi_controller_history_entry_t *fault_entry =
+            fault != 0U ? simulated_entry(history, event, sequence, split, oldest, newer_start) : NULL;
+        if (fault_entry != NULL) {
+            const bool critical = fault == 16U || fault == 3U;
+            const uint32_t values[8] = {fault, fault == 3U ? 1U : 0U, critical ? 3U : 2U, 1U, 1U, 0U, 0U, sequence};
+            fault_entry->event_id = 12U;
+            fault_entry->category = OPERATOR_DIAG_CATEGORY_FAULT;
+            fault_entry->severity = critical ? 3U : OPERATOR_DIAG_SEVERITY_ERROR;
+            fault_entry->log = 1U;
+            fault_entry->param_count = 8U;
+            for (uint8_t p = 0U; p < 8U; ++p) {
+                fault_entry->param_types[p] = 6U;
+                fault_entry->param_values[p] = values[p];
+            }
         }
         run -= simulated_run_start(event->type) && run > 0U ? 1U : 0U;
     }
@@ -7376,6 +7808,29 @@ static void simulate_diagnostics(furnace_hmi_operator_screens_t *explorer)
 }
 
 /* An entry's details: when, which log and entry, the controller start, severity and raw parameters. */
+/* When an entry was recorded: its date and time on a valid clock, else its controller start. */
+static void controller_entry_full_when(const furnace_hmi_operator_screens_t *explorer,
+                                       const furnace_hmi_controller_history_entry_t *entry, char *buffer,
+                                       size_t capacity)
+{
+    if (controller_entry_dated(entry)) {
+        const furnace_hmi_operator_clock_t at = civil_from_minute(controller_entry_minute(entry));
+        char date[48];
+        char time_text[24];
+        format_short_date(explorer, date, sizeof(date), &at);
+        format_clock_time(time_text, sizeof(time_text), &at, explorer->settings_candidate_24_hour);
+        (void)snprintf(buffer, capacity, "%s %s", date, time_text);
+    }
+    else {
+        char since[24];
+        char start[64];
+        operator_history_since_start(entry->mono_ms, since, sizeof(since));
+        (void)snprintf(start, sizeof(start), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_START_HEADING_FORMAT),
+                       (unsigned int)entry->boot_id);
+        (void)snprintf(buffer, capacity, "%s %s", start, since);
+    }
+}
+
 static bool controller_log_show_entry(furnace_hmi_operator_screens_t *explorer, uint16_t index)
 {
     if (explorer->history == NULL || index >= explorer->history->count ||
@@ -7389,16 +7844,13 @@ static bool controller_log_show_entry(furnace_hmi_operator_screens_t *explorer, 
     char since[24];
     char parameters[160];
     char detail[512];
+    char fault[256];
+    char combined[800];
     operator_history_text(entry, text, sizeof(text));
     operator_history_since_start(entry->mono_ms, since, sizeof(since));
     operator_history_parameters(entry, parameters, sizeof(parameters));
     if (controller_entry_dated(entry)) {
-        const furnace_hmi_operator_clock_t at = civil_from_minute(controller_entry_minute(entry));
-        char date[48];
-        char time_text[24];
-        format_short_date(explorer, date, sizeof(date), &at);
-        format_clock_time(time_text, sizeof(time_text), &at, explorer->settings_candidate_24_hour);
-        (void)snprintf(when, sizeof(when), "%s %s", date, time_text);
+        controller_entry_full_when(explorer, entry, when, sizeof(when));
     }
     else {
         (void)snprintf(when, sizeof(when), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_START_HEADING_FORMAT),
@@ -7409,7 +7861,51 @@ static bool controller_log_show_entry(furnace_hmi_operator_screens_t *explorer, 
                    (unsigned int)entry->boot_id, since,
                    operator_severity_text(entry->severity, severity, sizeof(severity)),
                    (unsigned int)entry->event_id, parameters);
+    /* WI-H13-c: a fault entry's decoded details first, and whether it is a current fault now. */
+    const furnace_hmi_dashboard_state_t *state = explorer->state;
+    const bool usable = state != NULL && state_is_current(state) && state->faults_known && !state->faults_outdated;
+    if (operator_fault_entry_detail(entry, usable, usable && state->fault_total <= state->fault_count,
+                                    usable ? state->faults : NULL, usable ? state->fault_count : 0U, fault,
+                                    sizeof(fault))) {
+        (void)snprintf(combined, sizeof(combined), "%s\n\n%s", fault, detail);
+        return settings_show_message(explorer, text, combined);
+    }
     return settings_show_message(explorer, text, detail);
+}
+
+/* WI-H13-c: a summarized event: how often, first and last, the highest severity; Show entries. */
+static bool log_show_kind(furnace_hmi_operator_screens_t *explorer, uint16_t index)
+{
+    const furnace_hmi_controller_history_t *history = explorer->history;
+    if (history == NULL || index >= history->count || index >= FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY) {
+        return false;
+    }
+    /* Kept apart until Show entries: Cancel leaves the event filter in use as it was (review 6). */
+    explorer->log_kind_pending = history->entries[index];
+    uint16_t count = 0U;
+    uint16_t oldest = index;
+    uint8_t severity = 0U;
+    for (uint16_t i = 0U; i < history->count && i < FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY; ++i) {
+        if (controller_log_listed(explorer, &history->entries[i]) &&
+            operator_history_same_event(&history->entries[i], &explorer->log_kind_pending)) {
+            ++count;
+            oldest = i;
+            severity = history->entries[i].severity > severity ? history->entries[i].severity : severity;
+        }
+    }
+    char title[160];
+    char first[96];
+    char last[96];
+    char severity_text[32];
+    char detail[384];
+    operator_history_event_text(&explorer->log_kind_pending, title, sizeof(title));
+    controller_entry_full_when(explorer, &history->entries[oldest], first, sizeof(first));
+    controller_entry_full_when(explorer, &history->entries[index], last, sizeof(last));
+    (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_DETAIL_FORMAT),
+                   (unsigned int)count, first, last,
+                   operator_severity_text(severity, severity_text, sizeof(severity_text)));
+    return open_dialog(explorer, title, detail, OPERATOR_ACTION_LOG_SUMMARY_SHOW,
+                       ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_SUMMARY_SHOW), OPERATOR_TONE_PRIMARY);
 }
 
 /* ---- M21-7c: the controller's health ------------------------------------------------------- */
@@ -10137,6 +10633,199 @@ static lv_obj_t *settings_dialog_block(lv_obj_t *dialog, lv_obj_t *actions)
     return block;
 }
 
+/* ---- WI-H13-c: the Device log's Filters dialog -------------------------------------------------
+ * One row per filter: its name, then a tile per choice, the chosen one selected. A tap changes the
+ * draft and draws the dialog again (as Set date & time does); Apply puts the draft in use and asks
+ * the controller for the history it filters by. Tile values: row * 16 + choice. */
+
+enum {
+    OPERATOR_LOG_ROW_SEVERITY = 0,
+    OPERATOR_LOG_ROW_START,
+    OPERATOR_LOG_ROW_RUN,
+    OPERATOR_LOG_ROW_PERIOD,
+};
+
+static bool log_filters_add_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *dialog, lv_obj_t *actions,
+                                 furnace_hmi_ui_string_id_t name, uint8_t row, const char *const *texts,
+                                 uint8_t count, uint8_t chosen, bool enabled)
+{
+    lv_obj_t *line = settings_dialog_block(dialog, actions);
+    lv_obj_t *label = line != NULL ? create_label(line, ui_string(name), &furnace_hmi_font_semibold_14, OPERATOR_TEXT)
+                                   : NULL;
+    if (label == NULL) {
+        return false;
+    }
+    lv_obj_set_height(line, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(line, 6, LV_PART_MAIN);
+    lv_obj_set_width(label, 112);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+    for (uint8_t index = 0U; index < count; ++index) {
+        lv_obj_t *tile = create_modal_button(explorer, line, texts[index],
+                                             index == chosen ? OPERATOR_TONE_SELECTED : OPERATOR_TONE_TILE,
+                                             OPERATOR_ACTION_LOG_FILTER_CHOOSE, (int)(row * 16U + index));
+        if (tile == NULL) {
+            return false;
+        }
+        lv_obj_set_size(tile, 0, OPERATOR_DIALOG_BUTTON_HEIGHT);
+        lv_obj_set_flex_grow(tile, 1);
+        log_compact_button(tile);
+        lv_obj_set_style_pad_hor(tile, 2, LV_PART_MAIN);
+        if (!enabled) {
+            lv_obj_add_state(tile, LV_STATE_DISABLED);
+        }
+    }
+    return true;
+}
+
+static bool log_open_filters(furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_operator_log_filters_t *draft = &explorer->log_filters_draft;
+    lv_obj_t *dialog = NULL;
+    lv_obj_t *actions = NULL;
+    if (!settings_modal_shell(explorer, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTERS_TITLE), "", &dialog,
+                              &actions)) {
+        return false;
+    }
+    lv_obj_add_flag(lv_obj_get_child(dialog, 1), LV_OBJ_FLAG_HIDDEN); /* no detail text */
+    /* A name and up to four tiles per row: wider than an ordinary dialog. */
+    lv_obj_set_width(dialog, lv_obj_get_width(explorer->root) - 48);
+    lv_obj_center(dialog);
+    const char *texts[1U + FURNACE_HMI_OPERATOR_LOG_CHOICES];
+    char names[FURNACE_HMI_OPERATOR_LOG_CHOICES][32];
+
+    for (uint8_t i = 0U; i < 4U; ++i) {
+        texts[i] = ui_string(log_severity_ids[i]);
+    }
+    bool ok = log_filters_add_row(explorer, dialog, actions, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_SEVERITY,
+                                  OPERATOR_LOG_ROW_SEVERITY, texts, 4U, draft->min_severity, true);
+
+    /* Starts: this one first, then the earlier ones read. */
+    uint32_t starts[FURNACE_HMI_OPERATOR_LOG_CHOICES];
+    uint8_t start_count = 0U;
+    const uint32_t this_start = log_this_start(explorer);
+    /* A start or run in use that is no longer offered selects no tile, never "All" (review 4). */
+    uint8_t chosen = draft->run_id == 0U && draft->boot_id == 0U ? 0U : UINT8_MAX;
+    if (this_start != 0U) {
+        starts[start_count++] = this_start;
+    }
+    for (uint8_t i = 0U; i < explorer->log_start_count && start_count < FURNACE_HMI_OPERATOR_LOG_CHOICES; ++i) {
+        if (explorer->log_starts[i] != this_start) {
+            starts[start_count++] = explorer->log_starts[i];
+        }
+    }
+    texts[0] = ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START_ALL);
+    for (uint8_t i = 0U; i < start_count; ++i) {
+        log_start_text(explorer, starts[i], names[i], sizeof(names[i]));
+        texts[1U + i] = names[i];
+        chosen = draft->run_id == 0U && draft->boot_id == starts[i] ? (uint8_t)(1U + i) : chosen;
+    }
+    ok = ok && log_filters_add_row(explorer, dialog, actions, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_START,
+                                   OPERATOR_LOG_ROW_START, texts, (uint8_t)(1U + start_count), chosen, true);
+
+    texts[0] = ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_ALL);
+    chosen = draft->run_id == 0U ? 0U : UINT8_MAX;
+    for (uint8_t i = 0U; i < explorer->log_run_count; ++i) {
+        const furnace_hmi_operator_log_run_t *run = &explorer->log_runs[i];
+        (void)snprintf(names[i], sizeof(names[i]), ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN_FORMAT),
+                       (unsigned int)run->run_id);
+        texts[1U + i] = names[i];
+        chosen = draft->run_id == run->run_id && draft->run_boot == run->boot_id ? (uint8_t)(1U + i) : chosen;
+    }
+    ok = ok && log_filters_add_row(explorer, dialog, actions, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_RUN,
+                                   OPERATOR_LOG_ROW_RUN, texts, (uint8_t)(1U + explorer->log_run_count), chosen, true);
+
+    for (uint8_t i = 0U; i < 4U; ++i) {
+        texts[i] = ui_string(log_period_ids[i]);
+    }
+    ok = ok && log_filters_add_row(explorer, dialog, actions, FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_PERIOD,
+                                   OPERATOR_LOG_ROW_PERIOD, texts, 4U, draft->period, explorer->clock_known);
+    lv_obj_t *note = ok ? settings_dialog_block(dialog, actions) : NULL;
+    lv_obj_t *note_label = note != NULL
+        ? create_label(note, ui_string(explorer->clock_known ? FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_NOTE
+                                                             : FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_NO_CLOCK),
+                       &furnace_hmi_font_regular_13, OPERATOR_MUTED)
+        : NULL;
+    lv_obj_t *cancel = note_label != NULL
+        ? create_modal_button(explorer, actions, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_CANCEL), OPERATOR_TONE_QUIET,
+                              OPERATOR_ACTION_CLOSE_MODAL, 0)
+        : NULL;
+    lv_obj_t *apply = cancel != NULL
+        ? create_modal_button(explorer, actions, ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_FILTER_APPLY),
+                              OPERATOR_TONE_PRIMARY, OPERATOR_ACTION_LOG_FILTERS_APPLY, 0)
+        : NULL;
+    if (apply == NULL) {
+        clear_modal(explorer);
+        return false;
+    }
+    lv_obj_set_width(note_label, lv_pct(100));
+    lv_label_set_long_mode(note_label, LV_LABEL_LONG_WRAP);
+    size_dialog_button(cancel);
+    size_dialog_button(apply);
+    /* Capped flex-grow leaves the free space at the end: fixed widths keep the pair centred. */
+    lv_obj_set_flex_grow(cancel, 0);
+    lv_obj_set_flex_grow(apply, 0);
+    lv_obj_set_width(cancel, 220);
+    lv_obj_set_width(apply, 220);
+    return true;
+}
+
+/* A tile of the Filters dialog changes the draft; a start and a run exclude each other. */
+static void log_filters_choose(furnace_hmi_operator_screens_t *explorer, int value)
+{
+    furnace_hmi_operator_log_filters_t *draft = &explorer->log_filters_draft;
+    const uint8_t row = (uint8_t)((unsigned int)value / 16U);
+    const uint8_t choice = (uint8_t)((unsigned int)value % 16U);
+    switch (row) {
+    case OPERATOR_LOG_ROW_SEVERITY:
+        draft->min_severity = choice < 4U ? choice : 0U;
+        break;
+    case OPERATOR_LOG_ROW_START: {
+        uint32_t boot = 0U;
+        uint8_t index = 0U;
+        const uint32_t this_start = log_this_start(explorer);
+        if (choice >= 1U) {
+            if (this_start != 0U) {
+                boot = ++index == choice ? this_start : 0U;
+            }
+            for (uint8_t i = 0U; boot == 0U && i < explorer->log_start_count; ++i) {
+                if (explorer->log_starts[i] != this_start && ++index == choice) {
+                    boot = explorer->log_starts[i];
+                }
+            }
+        }
+        draft->boot_id = boot;
+        draft->run_id = 0U;
+        break;
+    }
+    case OPERATOR_LOG_ROW_RUN:
+        if (choice >= 1U && choice <= explorer->log_run_count) {
+            log_choose_run(explorer, draft, (uint8_t)(choice - 1U));
+        }
+        else {
+            draft->run_id = 0U;
+        }
+        break;
+    case OPERATOR_LOG_ROW_PERIOD:
+        draft->period = choice < 4U && explorer->clock_known ? choice : 0U;
+        break;
+    default:
+        return;
+    }
+    (void)log_open_filters(explorer);
+}
+
+/* The filters in use changed: the first page, and the controller asked for what they search. */
+static void log_filters_changed(furnace_hmi_operator_screens_t *explorer)
+{
+    explorer->device_page = 0U;
+    if (explorer->history != NULL) {
+        explorer->history_read_wanted = true;
+    }
+    (void)rebuild_page(explorer);
+}
+
 /* Choice dialog (web chooseOption): one tile per value in rows of three,
  * the current value selected; tapping a tile applies it to the unsaved form. */
 static bool settings_open_choice(furnace_hmi_operator_screens_t *explorer, uint8_t kind)
@@ -12645,6 +13334,44 @@ static void apply_action(
     case OPERATOR_ACTION_HISTORY_REFRESH:
         ask_history_on_log(explorer);
         break;
+    case OPERATOR_ACTION_LOG_FILTERS_OPEN:
+        explorer->log_filters_draft = explorer->log_filters;
+        (void)log_open_filters(explorer);
+        break;
+    case OPERATOR_ACTION_LOG_FILTER_CHOOSE:
+        if (value >= 0) {
+            log_filters_choose(explorer, value);
+        }
+        break;
+    case OPERATOR_ACTION_LOG_FILTERS_APPLY:
+        clear_modal(explorer);
+        explorer->log_filters = explorer->log_filters_draft;
+        log_filters_changed(explorer);
+        break;
+    case OPERATOR_ACTION_LOG_FILTERS_CLEAR:
+        (void)memset(&explorer->log_filters, 0, sizeof(explorer->log_filters));
+        explorer->log_kind_set = false;
+        log_filters_changed(explorer);
+        break;
+    case OPERATOR_ACTION_LOG_SUMMARY:
+        explorer->log_summary = !explorer->log_summary;
+        explorer->device_page = 0U;
+        (void)rebuild_page(explorer);
+        break;
+    case OPERATOR_ACTION_LOG_SUMMARY_ENTRY:
+        if (value >= 0 && value <= UINT16_MAX) {
+            (void)log_show_kind(explorer, (uint16_t)value);
+        }
+        break;
+    case OPERATOR_ACTION_LOG_SUMMARY_SHOW:
+        /* The event's entries in the List; only the screens judge it, so no read is asked. */
+        clear_modal(explorer);
+        explorer->log_kind = explorer->log_kind_pending;
+        explorer->log_kind_set = true;
+        explorer->log_summary = false;
+        explorer->device_page = 0U;
+        (void)rebuild_page(explorer);
+        break;
     case OPERATOR_ACTION_SETTINGS:
         (void)furnace_hmi_operator_screens_navigate(explorer, FURNACE_HMI_OPERATOR_PAGE_SETTINGS);
         break;
@@ -14360,12 +15087,16 @@ bool furnace_hmi_operator_screens_take_run_record_open(furnace_hmi_operator_scre
     return true;
 }
 
-bool furnace_hmi_operator_screens_take_history_read(furnace_hmi_operator_screens_t *explorer)
+bool furnace_hmi_operator_screens_take_history_read(furnace_hmi_operator_screens_t *explorer,
+                                                    furnace_hmi_history_filter_t *filter)
 {
     if (explorer == NULL || !explorer->history_read_wanted) {
         return false;
     }
     explorer->history_read_wanted = false;
+    if (filter != NULL) {
+        *filter = log_controller_filter(explorer);
+    }
     return true;
 }
 

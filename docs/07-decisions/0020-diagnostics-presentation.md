@@ -84,6 +84,14 @@ There are no accounts or authorization tiers.
     - **Stages:** each stage's kind, target, result, duration and largest deviation.
   - A run no longer stored, a controller without run records, a failed read and an empty history are each said as such, never shown as empty.
   - The labs and the web demo simulate three runs. These are simulation values.
+- **Device log filters (product owner, 2026-12-01, furnace WI-H13-c):** the group tabs stay; a Filters dialog sets severity, controller start, run and period; a List/Summary toggle counts repeated events; fault details say whether the fault is current; the health dashboard reworks Device > Health into sections (sensors, runtime, communication, storage and recording, maintenance).
+- **Device log filters as built (WI-H13-c1):**
+  - Severity, controller start and run are asked of the controller (`EVENT_HISTORY_REQUEST`), so older matching entries are found; a run is its controller start and the monotonic range from its first entry read until the next run of that start begins. The period is judged by the HMI on the controller's clock; entries without a date are left out and that is said.
+  - The screens also judge every filter on the entries they hold, so the list matches the filters while a read runs and in the labs.
+  - The starts and runs offered are those of the latest read over every start and severity.
+  - Summary groups the listed entries by event and subject. Its counts are of the entries read, never of the whole log; the dialog says so.
+  - A fault entry's details show the controller's fault list state for that fault and source: active, latched, still listed, or not a current fault.
+  - A filtered read searches the newest 480 entries of each log; this is a provisional HMI value until the log capacities are known (furnace SD-22, PCB-25).
 - **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences

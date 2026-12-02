@@ -21,8 +21,12 @@ void furnace_hmi_diagnostics_init(furnace_hmi_controller_diagnostics_t *d);
 /** Another controller session: its health and history go. */
 void furnace_hmi_diagnostics_discard(furnace_hmi_controller_diagnostics_t *d);
 
-/** Ask for a history read; one in progress goes on. */
-void furnace_hmi_diagnostics_request_history(furnace_hmi_controller_diagnostics_t *d);
+/**
+ * Ask for a history read with a filter (NULL: the whole history). One in progress with the same
+ * filter goes on; with another, this one is read after it (WI-H13-c).
+ */
+void furnace_hmi_diagnostics_request_history(furnace_hmi_controller_diagnostics_t *d,
+                                             const furnace_hmi_history_filter_t *filter);
 
 /**
  * Called at every poll. Follows the link (a link that is not current stops a

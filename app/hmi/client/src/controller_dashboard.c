@@ -213,7 +213,8 @@ static void map_faults(const furnace_hmi_controller_observation_t *o, furnace_hm
             .fault_id = f->fault_id, .source = f->source, .active = f->condition_active,
             .latched = f->latched, .acknowledged = f->acknowledged, .continuable = f->continuable,
             .recovery = recovery_of(f->recovery), .covered = f->covered,
-            .covered_repeats = f->covered_repeats, .cover_exhaustions = f->cover_exhaustions};
+            .covered_repeats = f->covered_repeats, .cover_exhaustions = f->cover_exhaustions,
+            .occurrences = f->occurrences};
     }
 }
 

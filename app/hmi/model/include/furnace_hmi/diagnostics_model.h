@@ -106,6 +106,21 @@ typedef struct {
     bool truncated;
 } furnace_hmi_controller_history_log_t;
 
+/**
+ * What the controller is asked to search for (WI-H13-c; controller interface "Diagnostics",
+ * EVENT_HISTORY_REQUEST). All zero is the whole history. Categories are not asked: the Device
+ * log's groups are judged by the screens.
+ */
+typedef struct {
+    /** Entries of this severity or above (0 every entry). */
+    uint8_t min_severity;
+    /** One controller start (boot identity); 0 every start. */
+    uint32_t boot_id;
+    /** A monotonic range within boot_id, both ends included; both 0 the whole start. */
+    uint64_t from_ms;
+    uint64_t to_ms;
+} furnace_hmi_history_filter_t;
+
 /** Where the history stands. */
 typedef enum {
     /** Nothing read in this controller session. */
@@ -124,6 +139,8 @@ typedef struct {
     bool reading;
     /** The latest read was stopped by the link; the entries are an older read's. */
     bool interrupted;
+    /** The filter the entries were read with (WI-H13-c). */
+    furnace_hmi_history_filter_t filter;
     furnace_hmi_controller_history_log_t logs[FURNACE_HMI_CONTROLLER_HISTORY_LOGS];
     uint16_t count;
     furnace_hmi_controller_history_entry_t entries[FURNACE_HMI_CONTROLLER_HISTORY_CAPACITY];

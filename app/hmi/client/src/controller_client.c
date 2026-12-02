@@ -1456,6 +1456,7 @@ static void on_fault_list(furnace_hmi_controller_client_t *c,
         f->covered = e->covered;
         f->covered_repeats = e->covered_repeats;
         f->cover_exhaustions = e->cover_exhaustions;
+        f->occurrences = e->occurrences;
     }
 }
 
@@ -2194,7 +2195,13 @@ void furnace_hmi_controller_client_poll(furnace_hmi_controller_client_t *client,
 bool furnace_hmi_controller_client_read_history(furnace_hmi_controller_client_t *client)
 {
     /* Asked while the link is not current, it starts once it is (review 3). */
-    furnace_hmi_diagnostics_request_history(&client->diagnostics);
+    return furnace_hmi_controller_client_read_history_filtered(client, NULL);
+}
+
+bool furnace_hmi_controller_client_read_history_filtered(furnace_hmi_controller_client_t *client,
+                                                         const furnace_hmi_history_filter_t *filter)
+{
+    furnace_hmi_diagnostics_request_history(&client->diagnostics, filter);
     return client->observation.link == FURNACE_HMI_LINK_CONNECTED;
 }
 

@@ -289,6 +289,34 @@ typedef struct {
     char name[FURNACE_HMI_OPERATOR_NAME_CAPACITY];
 } furnace_hmi_operator_log_event_t;
 
+/** Controller starts and runs the Device log's Filters offer besides "all" (WI-H13-c). */
+#define FURNACE_HMI_OPERATOR_LOG_CHOICES 3U
+
+/**
+ * The Device log's filters (WI-H13-c), besides its groups. Severity, start and run are asked of
+ * the controller; the period is judged on the controller's clock. 0 is "all" in each.
+ */
+typedef struct {
+    /** Severity at least: 1 warning, 2 error, 3 critical. */
+    uint8_t min_severity;
+    /** 1 the last 24 hours, 2 the last 7 days, 3 the last 30 days. */
+    uint8_t period;
+    /** A controller start (boot identity). */
+    uint32_t boot_id;
+    /** A run: its ID, start and monotonic range (until the next run starts, or open). */
+    uint32_t run_id;
+    uint32_t run_boot;
+    uint64_t run_from_ms;
+    uint64_t run_to_ms;
+} furnace_hmi_operator_log_filters_t;
+
+/** A run the Filters offer: its first entry read, in its controller start. */
+typedef struct {
+    uint32_t run_id;
+    uint32_t boot_id;
+    uint64_t from_ms;
+} furnace_hmi_operator_log_run_t;
+
 /**
  * The controller's clock as the screens show it (M21-7e; controller interface "Clock"): it is
  * universal time, shown as UTC. `reported`: a controller session reports one; `set`: it is not
@@ -537,9 +565,12 @@ bool furnace_hmi_operator_screens_take_run_record_open(furnace_hmi_operator_scre
 
 /**
  * True once after the operator asked for the controller's history (the Device
- * log opened or Refresh); the host then reads it (M21-7c).
+ * log opened, Refresh, or filters applied or cleared); the host then reads it
+ * (M21-7c) with *filter, the part of the Device log's filters the controller
+ * searches by (WI-H13-c). filter may be NULL.
  */
-bool furnace_hmi_operator_screens_take_history_read(furnace_hmi_operator_screens_t *explorer);
+bool furnace_hmi_operator_screens_take_history_read(furnace_hmi_operator_screens_t *explorer,
+                                                    furnace_hmi_history_filter_t *filter);
 
 /** Delete the lab tree and reset the supplied storage. */
 void furnace_hmi_operator_screens_destroy(furnace_hmi_operator_screens_t *explorer);
@@ -882,6 +913,21 @@ struct furnace_hmi_operator_screens {
     const furnace_hmi_controller_health_t *health;
     const furnace_hmi_controller_history_t *history;
     bool history_read_wanted;
+    /*
+     * WI-H13-c: the Device log's filters in use and the Filters dialog's draft; the List or
+     * Summary view; the summarized event whose entries are listed (an entry of it); the starts
+     * and runs offered, from the entries read (runs: their start and first entry, newest first).
+     */
+    furnace_hmi_operator_log_filters_t log_filters;
+    furnace_hmi_operator_log_filters_t log_filters_draft;
+    bool log_summary;
+    bool log_kind_set;
+    furnace_hmi_controller_history_entry_t log_kind;
+    furnace_hmi_controller_history_entry_t log_kind_pending;
+    uint8_t log_start_count;
+    uint32_t log_starts[FURNACE_HMI_OPERATOR_LOG_CHOICES];
+    uint8_t log_run_count;
+    furnace_hmi_operator_log_run_t log_runs[FURNACE_HMI_OPERATOR_LOG_CHOICES];
     /*
      * WI-H13: the controller's recording settings (set_recording, or the labs' simulation), the
      * read asked for when the Recording tab opens, and the latest change and its answer.
