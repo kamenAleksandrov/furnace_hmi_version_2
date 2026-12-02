@@ -182,7 +182,9 @@ what the screens show, against firmware 7e-1's `link_pty` (`tools/controller_wor
 --suite operator`): program edit and save (a 31-character name, Heating and Hold, revision 2,
 delete), a hot start with its confirmation (an explicit Start only, furnace START-10), Pause,
 Resume, Stop with the final cooling, contained navigation, the quality decision with Continue, a
-sensor fault acknowledged and recovered, Manual for the controller's longest session, link loss and
+sensor loss that pauses the session with its assistance countdown and is resumed once the
+measurement is qualified again (furnace SENS-10, WI-E13; the latch after the assistance time is the
+firmware's host tests'), Manual for the controller's longest session, link loss and
 reconnection during a session, a protective trip that is not offered for recovery, and the Device
 log. `tools/hmi_web_demo_workflows.cjs` runs the same operator steps in the web demo against its
 simulated controller, for parity only. This does not establish recurrence summaries (furnace

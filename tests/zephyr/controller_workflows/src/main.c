@@ -37,7 +37,6 @@
 #define SESSION_MANUAL 2U
 #define MEASUREMENT_QUALIFIED 1U
 #define STORE_READY 3U
-#define FAULT_MEASUREMENT_INVALID 1U
 #define FAULT_INHIBIT 6U
 #define FAULT_PROTECTIVE_TRIP 7U
 #define FAULT_LAG 10U
@@ -197,11 +196,6 @@ static bool stopped(void)
 static bool faulted(void)
 {
     return obs.run_state == RUN_FAULTED && obs.execution_active && !obs.navigation_permitted;
-}
-
-static bool measurement_fault(void)
-{
-    return (obs.inhibit_ids & (1U << FAULT_MEASUREMENT_INVALID)) != 0U;
 }
 
 static bool not_executing(void)
@@ -488,9 +482,21 @@ ZTEST(controller_workflows, test_aa_library_and_program_start)
 }
 
 /*
- * A sensor fault during a Manual session: the controller's fault reaches the
- * HMI; after Stop the operator acknowledges, and recovers once the measurement
- * is qualified again.
+ * A measurement-loss pause (SENS-10, WI-E13): the run pauses with no heating
+ * requested, nothing latched, and the operator-assistance time counting.
+ */
+static bool measurement_pause(void)
+{
+    return paused() && !obs.heating_requested && obs.assistance_remaining_s > 0U &&
+           obs.latched_class == 0U;
+}
+
+/*
+ * A sensor fault during a Manual session (SENS-10, WI-E13): the controller
+ * pauses the run first and counts the operator-assistance time. Resume is
+ * refused while the measurement is lost and accepted once it is qualified
+ * again (START-17). The latch when the time runs out (5 min in the link
+ * simulation's fixture) is covered by the firmware's host tests, not here.
  */
 ZTEST(controller_workflows, test_b_sensor_fault_and_recovery)
 {
@@ -500,13 +506,27 @@ ZTEST(controller_workflows, test_b_sensor_fault_and_recovery)
     prepare();
     r = manual_start();
     scenario("sensor not_finite");
-    zassert_true(wait_until(measurement_fault), "no measurement fault: inhibit_ids %x",
-                 obs.inhibit_ids);
-    zassert_true(wait_until(faulted), "not faulted: state %u", obs.run_state);
-    o = run((furnace_hmi_command_t){.kind = FURNACE_HMI_COMMAND_PAUSE, .run_id = r});
-    zassert_true(o.state == FURNACE_HMI_COMMAND_REJECTED && o.reason == REJECT_FAULT_LATCHED,
-                 "Pause on a faulted run: state %u reason %u", o.state, o.reason);
+    zassert_true(wait_until(measurement_pause),
+                 "no measurement-loss pause: state %u heating %u assistance %u latched %u",
+                 obs.run_state, obs.heating_requested, obs.assistance_remaining_s,
+                 obs.latched_class);
+    o = run((furnace_hmi_command_t){.kind = FURNACE_HMI_COMMAND_RESUME, .run_id = r});
+    zassert_true(o.state == FURNACE_HMI_COMMAND_REJECTED && o.reason == REJECT_RESUME_BLOCKED,
+                 "Resume with the measurement lost: state %u reason %u", o.state, o.reason);
     scenario("sensor measurement");
+    /* The operator resumes once the measurement is qualified again (a new action each time). */
+    for (int tries = 0; tries < 10; tries++) {
+        k_msleep(500);
+        o = run((furnace_hmi_command_t){.kind = FURNACE_HMI_COMMAND_RESUME, .run_id = r});
+        if (o.state == FURNACE_HMI_COMMAND_ACCEPTED) {
+            break;
+        }
+        zassert_true(o.state == FURNACE_HMI_COMMAND_REJECTED && o.reason == REJECT_RESUME_BLOCKED,
+                     "Resume after the measurement returned: state %u reason %u", o.state,
+                     o.reason);
+    }
+    zassert_equal(o.state, FURNACE_HMI_COMMAND_ACCEPTED, "Resume after the loss: %u", o.reason);
+    zassert_true(wait_until(manual_running), "not running after Resume");
     stop(r);
     acknowledge_all();
     recover_all();
@@ -925,7 +945,12 @@ static bool run_record_opened(void)
     return record.state != FURNACE_HMI_RUN_READ_NONE && !record.reading;
 }
 
-ZTEST(controller_workflows, test_i_run_records)
+/*
+ * WI-H13-b2: a Manual session's run record is listed and opened. Named to run
+ * before test_d (Ztest runs the tests by name): it starts a session, which the
+ * protective trip's latch refuses for the rest of the controller session.
+ */
+ZTEST(controller_workflows, test_cd_run_records)
 {
     uint32_t r;
 
