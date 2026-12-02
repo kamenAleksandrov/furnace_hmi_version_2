@@ -2882,6 +2882,94 @@ static int clock_checks(const char **failure)
     return 0;
 }
 
+/* Settings > System's restart card, then its dialog (WI-H09). */
+static bool open_restart(void)
+{
+    screens.settings_tab = 3U;
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_SETTINGS)) {
+        return false;
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(
+        screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_ATTEMPT_FURNACE_RESTART)));
+    return screens.modal != NULL;
+}
+
+/* Restart once more and answer it with outcome and reason as submission. */
+static bool restart_answered(uint32_t submission, furnace_hmi_feedback_state_t outcome, uint8_t reason)
+{
+    furnace_hmi_operator_request_t request;
+
+    if (screens.modal != NULL) {
+        lv_obj_t *cancel = modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CANCEL);
+
+        furnace_hmi_probe_click(cancel != NULL ? cancel : furnace_hmi_probe_first_button(screens.modal));
+    }
+    if (!open_restart()) {
+        return false;
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART, submission, &request)) {
+        return false;
+    }
+    answer(&state.command_feedback, submission, outcome, reason);
+    return update();
+}
+
+/*
+ * "Restart furnace" on a controller (WI-H09, SD-20): confirmed, then CONTROLLER_RESTART, and the
+ * controller's answer shown with its reason; during the final cooling it is not offered at all,
+ * as the controller would refuse it.
+ */
+static int restart_checks(const char **failure)
+{
+    furnace_hmi_operator_request_t request;
+
+    ready_status();
+    if (!update() || !open_restart() || !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_OK_TITLE) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE_DETAIL) ||
+        modal_button(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE) == NULL) {
+        return failed(failure, "Restart furnace is not offered with what it does.", 1140);
+    }
+    if (furnace_hmi_operator_screens_take_request(&screens, &request)) {
+        return failed(failure, "The restart was asked before it was confirmed.", 1141);
+    }
+    if (!restart_answered(80U, FURNACE_HMI_FEEDBACK_REJECTED, 2U) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_REFUSED) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_COOLING)) {
+        return failed(failure, "A restart refused for the cooling is not shown with its reason.", 1142);
+    }
+    if (!restart_answered(81U, FURNACE_HMI_FEEDBACK_REJECTED, 5U) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_RECORDS_PENDING)) {
+        return failed(failure, "A restart refused for unwritten records is not shown with its reason.", 1143);
+    }
+    if (!restart_answered(82U, FURNACE_HMI_FEEDBACK_UNRESOLVED, 0U) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNKNOWN) ||
+        modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_REFUSED)) {
+        return failed(failure, "A restart without an answer is said to be refused.", 1144);
+    }
+    if (!restart_answered(83U, FURNACE_HMI_FEEDBACK_ACCEPTED, 0U) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_ACCEPTED)) {
+        return failed(failure, "An accepted restart is not confirmed.", 1145);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+
+    /* The final cooling: said at once, nothing to confirm, nothing asked. */
+    controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_COMPLETE, true);
+    state.run_phase = FURNACE_HMI_RUN_PHASE_COOLING;
+    if (!update() || !open_restart() ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNAVAILABLE_TITLE) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_COOLING) ||
+        modal_button(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE) != NULL) {
+        return failed(failure, "A restart during the cooling is offered.", 1146);
+    }
+    if (furnace_hmi_operator_screens_take_request(&screens, &request)) {
+        return failed(failure, "A restart during the cooling was asked.", 1147);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    ready_status();
+    return update() ? 0 : failed(failure, "The idle status was refused.", 1148);
+}
+
 int furnace_hmi_operator_clock_check(lv_display_t *display, const char **failure)
 {
     lv_display_set_resolution(display, 800, 480);
@@ -2892,7 +2980,11 @@ int furnace_hmi_operator_clock_check(lv_display_t *display, const char **failure
         return failed(failure, "The operator screens could not be created.", 1099);
     }
     furnace_hmi_probe_settle();
-    const int result = clock_checks(failure);
+    int result = clock_checks(failure);
+
+    if (result == 0) {
+        result = restart_checks(failure); /* WI-H09: the same controller form */
+    }
 
     furnace_hmi_operator_screens_destroy(&screens);
     return result;

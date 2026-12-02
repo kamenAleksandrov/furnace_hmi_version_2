@@ -586,6 +586,11 @@ static void io_msg_clock_set(struct wire_io *io, struct furnace_wire_clock_set *
 	io_i64(io, &m->wall_ms);
 }
 
+static void io_msg_controller_restart(struct wire_io *io, struct furnace_wire_controller_restart *m)
+{
+	io_envelope(io, &m->envelope);
+}
+
 static void io_msg_start_request(struct wire_io *io, struct furnace_wire_start_request *m)
 {
 	io_envelope(io, &m->envelope);
@@ -854,6 +859,13 @@ static void io_msg_clock_result(struct wire_io *io, struct furnace_wire_clock_re
 	io_i64(io, &m->wall_ms);
 }
 
+static void io_msg_controller_restart_result(struct wire_io *io,
+					     struct furnace_wire_controller_restart_result *m)
+{
+	io_u32(io, &m->request_id);
+	io_u8(io, &m->result);
+}
+
 static void io_msg_start_accepted(struct wire_io *io, struct furnace_wire_start_accepted *m)
 {
 	io_u32(io, &m->request_id);
@@ -1113,6 +1125,9 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 	case FURNACE_WIRE_MSG_CLOCK_SET:
 		io_msg_clock_set(io, &m->u.clock_set);
 		return true;
+	case FURNACE_WIRE_MSG_CONTROLLER_RESTART:
+		io_msg_controller_restart(io, &m->u.controller_restart);
+		return true;
 	case FURNACE_WIRE_MSG_START_REQUEST:
 		io_msg_start_request(io, &m->u.start_request);
 		return true;
@@ -1196,6 +1211,9 @@ static bool io_message(struct wire_io *io, struct furnace_wire_message *m)
 		return true;
 	case FURNACE_WIRE_MSG_CLOCK_RESULT:
 		io_msg_clock_result(io, &m->u.clock_result);
+		return true;
+	case FURNACE_WIRE_MSG_CONTROLLER_RESTART_RESULT:
+		io_msg_controller_restart_result(io, &m->u.controller_restart_result);
 		return true;
 	case FURNACE_WIRE_MSG_START_ACCEPTED:
 		io_msg_start_accepted(io, &m->u.start_accepted);

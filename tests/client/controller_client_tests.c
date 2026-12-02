@@ -1229,6 +1229,8 @@ static const struct furnace_wire_envelope *last_envelope(void)
         return &m->u.setting_change.envelope;
     case FURNACE_WIRE_MSG_CLOCK_SET:
         return &m->u.clock_set.envelope;
+    case FURNACE_WIRE_MSG_CONTROLLER_RESTART:
+        return &m->u.controller_restart.envelope;
     default:
         return NULL;
     }
@@ -2581,6 +2583,47 @@ static void controller_clock(void)
     end();
 }
 
+static void send_restart_result(uint32_t request_id, uint8_t result)
+{
+    start_out(FURNACE_WIRE_MSG_CONTROLLER_RESTART_RESULT);
+    fx.out.u.controller_restart_result.request_id = request_id;
+    fx.out.u.controller_restart_result.result = result;
+    send_out();
+    advance(10U);
+}
+
+/*
+ * "Restart furnace" (WI-H09): CONTROLLER_RESTART. Its one result comes only once the controller
+ * has written its records (up to about 6 s), so it waits as long as a library change before a
+ * retry; RESTARTING is accepted, and a refusal names its reason.
+ */
+static void restart_furnace_command(void)
+{
+    const furnace_hmi_controller_observation_t *o = obs();
+    const furnace_hmi_command_outcome_t *c = &o->command;
+    const furnace_hmi_command_t command = {.kind = FURNACE_HMI_COMMAND_CONTROLLER_RESTART};
+    size_t mark;
+    uint32_t id;
+
+    begin_commands("controller restart");
+    mark = fx.sent_count;
+    (void)submit_command(&command, 1U);
+    id = last_request_id();
+    EXPECT(fx.last_command_type == FURNACE_WIRE_MSG_CONTROLLER_RESTART, "CONTROLLER_RESTART is sent");
+    keep_current(FURNACE_HMI_CLIENT_LIBRARY_RETRY_MS - 200U);
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_CONTROLLER_RESTART) == 1U &&
+               c->state == FURNACE_HMI_COMMAND_PENDING,
+           "not sent again while the controller writes its records");
+    send_restart_result(id, FURNACE_HMI_RESTART_RESULT_RESTARTING);
+    EXPECT(c->state == FURNACE_HMI_COMMAND_ACCEPTED && c->reason == FURNACE_HMI_RESTART_RESULT_RESTARTING,
+           "RESTARTING is accepted");
+    (void)submit_command(&command, 2U);
+    send_restart_result(last_request_id(), FURNACE_HMI_RESTART_RESULT_COOLING_ACTIVE);
+    EXPECT(c->state == FURNACE_HMI_COMMAND_REJECTED && c->reason == FURNACE_HMI_RESTART_RESULT_COOLING_ACTIVE,
+           "a refusal names its reason");
+    end();
+}
+
 static furnace_hmi_command_t start_command(void)
 {
     const furnace_hmi_command_t c = {
@@ -3374,6 +3417,7 @@ int controller_client_tests_run(void)
     planning_reference_from_the_snapshot();
     planning_reference_changed();
     controller_clock();
+    restart_furnace_command();
     settings_read_when_missing();
     unresolved_change_reads_settings();
     program_start_accepted();

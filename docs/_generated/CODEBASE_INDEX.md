@@ -9,14 +9,14 @@ The index contains repository-relative paths only and deliberately omits generat
 
 | Item | Count |
 | --- | ---: |
-| Repository files | 395 |
-| Git-tracked files | 395 |
+| Repository files | 423 |
+| Git-tracked files | 423 |
 | Git-untracked files | 0 |
-| Manually maintained files | 366 |
-| Generated files | 29 |
+| Manually maintained files | 370 |
+| Generated files | 53 |
 | Modules | 41 |
 | Build targets | 120 |
-| Compile units | 63 |
+| Compile units | 87 |
 | Boards | 1 |
 
 ## Inputs
@@ -48,10 +48,10 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/client` | 12 | build, header, source |
 | `app/hmi/foundation` | 3 | build, header, source |
 | `app/hmi/model` | 5 | build, header, source |
-| `app/hmi/presentation` | 101 | build, configuration, documentation, header, other, source |
+| `app/hmi/presentation` | 128 | build, configuration, documentation, header, other, source |
 | `app/hmi/protocol` | 9 | build, configuration, documentation, header, source |
 | `app/hmi/transport` | 4 | build, header, source |
-| `app/zephyr` | 16 | board, build, configuration, header, source |
+| `app/zephyr` | 17 | board, build, configuration, header, source |
 | `docs` | 3 | documentation |
 | `docs/.obsidian` | 4 | documentation |
 | `docs/00-project` | 5 | documentation |
@@ -90,7 +90,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `furnace_hmi_availability_presentation_checks` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_development_marker` | STATIC_LIBRARY | `Debug` | 1 | 0 |
 | `furnace_hmi_desktop` | EXECUTABLE | `Debug` | 1 | 0 |
-| `furnace_hmi_fonts` | STATIC_LIBRARY | `Debug` | 24 | 0 |
+| `furnace_hmi_fonts` | STATIC_LIBRARY | `Debug` | 48 | 0 |
 | `furnace_hmi_icons` | STATIC_LIBRARY | `Debug` | 2 | 0 |
 | `lvgl` | STATIC_LIBRARY | `Debug` | 0 | 531 |
 | `furnace_hmi_operator_content_checks` | STATIC_LIBRARY | `Debug` | 2 | 0 |
@@ -276,6 +276,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/presentation/development_marker/include/furnace_hmi/development_marker.h` | header | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/development_marker/src/development_marker.c` | source | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/CMakeLists.txt` | build | `app/hmi/presentation` | manual | tracked |
+| `app/hmi/presentation/fonts/OFL-Tektur.txt` | documentation | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/OFL.txt` | documentation | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/README.md` | documentation | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/generated/furnace_hmi_font_regular_12.c` | source | `app/hmi/presentation` | generated | tracked |
@@ -302,7 +303,33 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/presentation/fonts/generated/furnace_hmi_font_semibold_24.c` | source | `app/hmi/presentation` | generated | tracked |
 | `app/hmi/presentation/fonts/generated/furnace_hmi_font_semibold_26.c` | source | `app/hmi/presentation` | generated | tracked |
 | `app/hmi/presentation/fonts/generated/furnace_hmi_font_semibold_48.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_12.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_13.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_14.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_15.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_16.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_18.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_19.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_20.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_22.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_23.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_24.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_regular_36.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_12.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_13.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_14.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_15.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_16.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_18.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_19.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_20.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_22.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_24.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_26.c` | source | `app/hmi/presentation` | generated | tracked |
+| `app/hmi/presentation/fonts/generated/furnace_hmi_font_tektur_semibold_48.c` | source | `app/hmi/presentation` | generated | tracked |
 | `app/hmi/presentation/fonts/include/furnace_hmi/hmi_fonts.h` | header | `app/hmi/presentation` | manual | tracked |
+| `app/hmi/presentation/fonts/source/TekturHMI-Medium.ttf` | other | `app/hmi/presentation` | manual | tracked |
+| `app/hmi/presentation/fonts/source/TekturHMI-SemiBold.ttf` | other | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/source/TomorrowHMI-Medium.ttf` | other | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/fonts/source/TomorrowHMI-SemiBold.ttf` | other | `app/hmi/presentation` | manual | tracked |
 | `app/hmi/presentation/icons/CMakeLists.txt` | build | `app/hmi/presentation` | manual | tracked |
@@ -384,6 +411,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `app/hmi/transport/include/furnace_hmi/loopback_port.h` | header | `app/hmi/transport` | manual | tracked |
 | `app/hmi/transport/src/loopback_port.c` | source | `app/hmi/transport` | manual | tracked |
 | `app/zephyr/CMakeLists.txt` | build | `app/zephyr` | manual | tracked |
+| `app/zephyr/Kconfig` | build | `app/zephyr` | manual | tracked |
 | `app/zephyr/boards/native_sim_native_64.conf` | board | `app/zephyr` | manual | tracked |
 | `app/zephyr/boards/native_sim_native_64.overlay` | board | `app/zephyr` | manual | tracked |
 | `app/zephyr/gui.conf` | configuration | `app/zephyr` | manual | tracked |

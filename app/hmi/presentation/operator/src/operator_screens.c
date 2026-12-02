@@ -8710,6 +8710,28 @@ static bool settings_open_reset_dialog(furnace_hmi_operator_screens_t *explorer)
     return cancel != NULL && display != NULL && program != NULL && both != NULL;
 }
 
+/*
+ * WI-H09 (SD-20): the controller refuses a restart during a run and during the final cooling.
+ * Known from its status, that is said at once, with nothing to confirm; the controller still
+ * decides whatever the screens think.
+ */
+static furnace_hmi_ui_string_id_t restart_unavailable(const furnace_hmi_operator_screens_t *explorer)
+{
+    const furnace_hmi_dashboard_state_t *state = explorer->state;
+
+    if (state == NULL) {
+        return FURNACE_HMI_UI_STRING_COUNT;
+    }
+    if (state->run_phase == FURNACE_HMI_RUN_PHASE_COOLING) {
+        return FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_COOLING;
+    }
+    if (state->mode != FURNACE_HMI_MACHINE_MODE_IDLE &&
+        (state->run_state == FURNACE_HMI_RUN_STATE_RUNNING || state->run_state == FURNACE_HMI_RUN_STATE_PAUSED)) {
+        return FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_RUN;
+    }
+    return FURNACE_HMI_UI_STRING_COUNT;
+}
+
 static bool settings_open_restart_assessment(furnace_hmi_operator_screens_t *explorer)
 {
     static const furnace_hmi_ui_string_id_t titles[] = {
@@ -8722,6 +8744,18 @@ static bool settings_open_restart_assessment(furnace_hmi_operator_screens_t *exp
         FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_BUSY_DETAIL,
         FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_TIMEOUT_DETAIL,
     };
+    const furnace_hmi_ui_string_id_t unavailable = restart_unavailable(explorer);
+    if (unavailable != FURNACE_HMI_UI_STRING_COUNT) {
+        return settings_show_message(
+            explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNAVAILABLE_TITLE), ui_string(unavailable));
+    }
+    if (!explorer->simulated_responses) {
+        /* A controller (WI-H09): what the restart does; its answer comes after the confirmation. */
+        return open_dialog(explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_OK_TITLE),
+                           ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE_DETAIL),
+                           OPERATOR_ACTION_SETTINGS_RESTART_CONFIRM,
+                           ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_FURNACE), OPERATOR_TONE_DANGER);
+    }
     const uint8_t assessment = explorer->settings_restart_assessment < 3U
         ? explorer->settings_restart_assessment : 0U;
     const furnace_hmi_ui_string_id_t action = assessment == 0U
@@ -10213,6 +10247,56 @@ static void clock_change_done(furnace_hmi_operator_screens_t *explorer, const fu
                                 ui_string(detail));
 }
 
+/* CONTROLLER_RESTART_RESULT results (controller interface, Restart; WI-H09). */
+#define OPERATOR_RESTART_RESULT_SESSION_ACTIVE 1U
+#define OPERATOR_RESTART_RESULT_UNSUPPORTED 6U
+
+/* The controller answered "Restart furnace" (WI-H09): accepted, refused with its reason, or unknown. */
+static void restart_change_done(furnace_hmi_operator_screens_t *explorer, const furnace_hmi_command_feedback_t *feedback)
+{
+    /* By result, SESSION_ACTIVE 1 to UNSUPPORTED 6. */
+    static const furnace_hmi_ui_string_id_t reasons[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_RUN,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_DURING_COOLING,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_IN_PROGRESS,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_HEATER_NOT_OFF,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_RECORDS_PENDING,
+        FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNSUPPORTED,
+    };
+
+    if (feedback->state == FURNACE_HMI_FEEDBACK_ACCEPTED) {
+        (void)settings_show_message(explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_ACCEPTED),
+                                    ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_ACCEPTED_DETAIL));
+        return;
+    }
+    if (feedback->state == FURNACE_HMI_FEEDBACK_UNRESOLVED) {
+        /* It may have been done: never "refused". The session the display finds tells. */
+        (void)settings_show_message(explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNKNOWN),
+                                    ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_UNKNOWN_DETAIL));
+        return;
+    }
+    if (feedback->state == FURNACE_HMI_FEEDBACK_REJECTED && feedback->reason >= OPERATOR_RESTART_RESULT_SESSION_ACTIVE &&
+        feedback->reason <= OPERATOR_RESTART_RESULT_UNSUPPORTED) {
+        (void)settings_show_message(explorer, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_RESTART_REFUSED),
+                                    ui_string(reasons[feedback->reason - OPERATOR_RESTART_RESULT_SESSION_ACTIVE]));
+        return;
+    }
+    show_command_problem(explorer, false, FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART, feedback);
+}
+
+/* "Restart furnace" on a controller (WI-H09): CONTROLLER_RESTART, confirmed. */
+static void send_restart(furnace_hmi_operator_screens_t *explorer)
+{
+    clear_modal(explorer);
+    if (explorer->command_awaiting || stop_in_progress(explorer)) {
+        const furnace_hmi_command_feedback_t busy = {.state = FURNACE_HMI_FEEDBACK_NOT_SENT,
+                                                     .reason = FURNACE_HMI_NOT_SENT_BUSY};
+        show_command_problem(explorer, false, FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART, &busy);
+        return;
+    }
+    post_request(explorer, FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART);
+}
+
 /* Set date & time on a controller (M21-7e): CLOCK_SET with the picked minute, UTC. */
 static void send_clock(furnace_hmi_operator_screens_t *explorer)
 {
@@ -10248,6 +10332,10 @@ static void ordinary_command_done(furnace_hmi_operator_screens_t *explorer,
     if (kind == FURNACE_HMI_OPERATOR_REQUEST_CLOCK_SET) {
         clock_change_done(explorer, feedback);
         flush_manual_retarget(explorer);
+        return;
+    }
+    if (kind == FURNACE_HMI_OPERATOR_REQUEST_CONTROLLER_RESTART) {
+        restart_change_done(explorer, feedback);
         return;
     }
     if (kind == FURNACE_HMI_OPERATOR_REQUEST_PLANNING_REFERENCE) {
@@ -11327,6 +11415,9 @@ static bool action_connected(operator_action_t action)
     case OPERATOR_ACTION_START_AGAIN:
     /* M21-7e: the controller's clock. */
     case OPERATOR_ACTION_SETTINGS_CLOCK_SET:
+    /* WI-H09: "Restart furnace". */
+    case OPERATOR_ACTION_SETTINGS_ASSESS_RESTART:
+    case OPERATOR_ACTION_SETTINGS_RESTART_CONFIRM:
         return true;
     default:
         return false;
@@ -11888,6 +11979,10 @@ static void apply_action(
         (void)settings_open_restart_assessment(explorer);
         break;
     case OPERATOR_ACTION_SETTINGS_RESTART_CONFIRM:
+        if (!explorer->simulated_responses) {
+            send_restart(explorer); /* WI-H09: the controller answers */
+            break;
+        }
         clear_modal(explorer);
         (void)settings_show_restart_outcome(explorer);
         break;
