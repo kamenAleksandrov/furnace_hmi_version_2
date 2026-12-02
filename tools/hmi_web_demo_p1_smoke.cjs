@@ -130,7 +130,12 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     // A new program: one stage, a name, Save. As on the screens (M21-8), Programs is shown with the
     // controller's "Program saved"; it is listed, starts and runs like a library program, survives the
     // library being switched off, and Delete removes it from the library and Recent programs.
-    await evaluate('mainPage="programs";programRoute="library";render();openProgramEditor(-1);programEditor.name="Customer cure A";addProgramStage();saveStageEditor();saveProgramEditor()');
+    await evaluate('mainPage="programs";programRoute="library";render();openProgramEditor(-1);programEditor.name="Customer cure A";addProgramStage()');
+    // The Heating duration is the controller's plan: the stage and the program are saved with its answers.
+    await waitFor('programCheck.answer !== null', 40);
+    await evaluate('saveStageEditor()');
+    await waitFor('mainPage === "program-editor" && programCheck.answer !== null', 40);
+    await evaluate('saveProgramEditor()');
     await waitFor('!controller.pending && mainPage === "programs" && programRoute === "library" && document.getElementById("message").open');
     assert.strictEqual(await evaluate('document.getElementById("message-title").textContent'), 'Program saved');
     await evaluate('document.getElementById("message").close();openProgram(selectedProgram)');
@@ -206,7 +211,9 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('document.getElementById("message").close();demoFrozen=false;advanceDemo(3000);leaveFaultedRun();demoFrozen=true');
     // The labs' 12 h advisory duration: a longer program is saved only with Save anyway (Cancel saves nothing), and
     // its Start asks to accept the duration.
-    await evaluate('window.savedProgram=structuredClone(programCatalogue[0]);mainPage="programs";programRoute="detail";selectedProgram=0;render();openProgramEditor(0);programEditor.stages[3].minutes=780;saveProgramEditor()');
+    await evaluate('window.savedProgram=structuredClone(programCatalogue[0]);mainPage="programs";programRoute="detail";selectedProgram=0;render();openProgramEditor(0);programEditor.stages[3].minutes=780;render()');
+    await waitFor('programCheck.answer !== null', 40);
+    await evaluate('saveProgramEditor()');
     assert.strictEqual(await evaluate('document.getElementById("message-title").textContent+"|"+' + messageText), 'Longer than advised|The controller estimates the curing at 1024 min, longer than its advisory duration. Save it anyway?');
     await evaluate('[...document.querySelectorAll("#message-actions button")].find(b=>b.textContent==="Cancel").click()');
     assert.strictEqual(await evaluate('!document.getElementById("message").open&&programCatalogue[0].stages[3].minutes!==780&&!!programEditor'), true);
@@ -398,6 +405,7 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('!document.querySelector(\'#content .cooling-summary,#content .cooling-note\')&&getComputedStyle(document.querySelector(\'.nav\')).display===\'none\''), true);
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'+ Add stage\').click()');
     assert.strictEqual(await evaluate('mainPage'), 'stage-edit');
+    await waitFor('programCheck.answer !== null', 40);
     await evaluate('saveStageEditor()');
     assert.strictEqual(await evaluate('mainPage+\'|\'+document.querySelectorAll(\'.stage-grid button.stage-card\').length'), 'program-editor|1');
     // Leaving with unsaved changes asks first; Discard returns to the library.
@@ -535,17 +543,82 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     // 180 C and curing over 48 h are refused with the controller's texts, in the stage dialog and the program editor alike; a Hold
     // needs a Heating stage first; the editor refuses more than 18 stages. Manual's values stay inside the controller's limits.
     await evaluate('mainPage = "programs"; programRoute = "library"; render(); openProgramEditor(-1); programEditor.name = "Rule check"');
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Heating", target: 60, rateTenths: 10, minutes: 37}, {kind: "Heating", target: 50, rateTenths: 10, minutes: 27}]; openStageEditor(1); const dialog = stageErrors()[0]; closeStageEditor(); return dialog === t("UI_LAB_STAGE_ERROR_START_FORMAT", 2) && programEditorErrors()[0] === dialog; })()'), true);
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Heating", target: 190, rateTenths: 10, minutes: 167}]; openStageEditor(0); const dialog = stageErrors()[0]; closeStageEditor(); return [dialog === t("UI_LAB_STAGE_ERROR_TARGET_FORMAT", 1, 20, 180), programEditorErrors()[0] === t("UI_LAB_PROGRAM_ERROR_TARGET_FORMAT", 1, 20, 180) && /20–180/.test(dialog)].join("|"); })()'), 'true|true');
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Heating", target: 40, rateTenths: 10, minutes: 17}, {kind: "Hold", target: 40, rateTenths: 0, minutes: 2880}]; const error = programEditorErrors()[0]; return error === t("UI_LAB_STAGE_ERROR_TOTAL_FORMAT", 48, 0) && /48 h 00 min/.test(error); })()'), true);
+    // The controller answers each draft; the editors show its first error. The helpers draw a draft and wait for its answer.
+    const editorRule = async stages => {
+      await evaluate('programEditor.stages = ' + JSON.stringify(stages) + '; render()');
+      await waitFor('programCheck.answer !== null', 40);
+      return evaluate('programEditorErrors()[0] || null');
+    };
+    const dialogRule = async (stages, index) => {
+      await evaluate('programEditor.stages = ' + JSON.stringify(stages) + '; openStageEditor(' + index + ')');
+      await waitFor('programCheck.answer !== null', 40);
+      const text = await evaluate('stageErrors()[0] || null');
+      await evaluate('closeStageEditor()');
+      return text;
+    };
+    const heat = (target, rate = 10) => ({kind: 'Heating', target, rateTenths: rate, minutes: 1});
+    const hold = minutes => ({kind: 'Hold', target: 0, rateTenths: 0, minutes});
+    const text = (key, ...args) => evaluate('t(' + [JSON.stringify(key), ...args].join(',') + ')');
+    let two = [heat(60), heat(50)];
+    assert.strictEqual(await dialogRule(two, 1), await text('UI_LAB_STAGE_ERROR_START_FORMAT', 2));
+    assert.strictEqual(await editorRule(two), await text('UI_LAB_STAGE_ERROR_START_FORMAT', 2));
+    const dialogTarget = await dialogRule([heat(190)], 0);
+    assert.strictEqual(dialogTarget, await text('UI_LAB_STAGE_ERROR_TARGET_FORMAT', 1, 20, 180));
+    assert.match(dialogTarget, /20–180/);
+    assert.strictEqual(await editorRule([heat(190)]), await text('UI_LAB_PROGRAM_ERROR_TARGET_FORMAT', 1, 20, 180));
+    const total = await editorRule([heat(40), hold(2880)]);
+    assert.strictEqual(total, await text('UI_LAB_STAGE_ERROR_TOTAL_FORMAT', 48, 0));
+    assert.match(total, /48 h 00 min/);
     // A Hold beyond the longest curing is a Hold error, as the controller reports it (review).
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Heating", target: 40, rateTenths: 10, minutes: 17}, {kind: "Hold", target: 40, rateTenths: 0, minutes: 2881}]; return programEditorErrors()[0] === t("UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT", 2, 48, 0); })()'), true);
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Heating", target: 40, rateTenths: 10, minutes: 17}, {kind: "Hold", target: 40, rateTenths: 0, minutes: 2863}]; return programEditorErrors().length; })()'), 0);
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = [{kind: "Hold", target: 30, rateTenths: 0, minutes: 5}]; return programEditorErrors()[0] === t("UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT", 1); })()'), true);
-    assert.strictEqual(await evaluate('(() => { programEditor.stages = Array.from({length: 19}, (_, i) => ({kind: "Heating", target: 30 + i, rateTenths: 10, minutes: 1})); return programEditorErrors()[0] === t("UI_LAB_PROGRAM_ERROR_STAGES", 18); })()'), true);
+    assert.strictEqual(await editorRule([heat(40), hold(2881)]), await text('UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT', 2, 48, 0));
+    assert.strictEqual(await editorRule([heat(40), hold(2863)]), null);
+    assert.strictEqual(await editorRule([hold(5)]), await text('UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT', 1));
+    assert.strictEqual(await editorRule(Array.from({length: 19}, (_, i) => heat(30 + i))), await text('UI_LAB_PROGRAM_ERROR_STAGES', 18));
     assert.strictEqual(await evaluate('(() => { setManualValue("target", 190); const high = manualDraft.target; setManualValue("target", 5); const low = manualDraft.target; setManualValue("rate", 9); const fast = manualDraft.rate; setManualValue("rate", 0); const slow = manualDraft.rate; manualDraft = {target: 121, rate: 1.9}; return [high, low, fast, slow].join("|"); })()'), '180|20|3|0.1');
     await evaluate('cancelProgramEditor()');
     assert.strictEqual(await evaluate('mainPage + "|" + programEditor'), 'programs|null');
+    // WI-A06 slice 2 (owner 2026-12-02): the editors show the controller's answer to the draft; they compute no program
+    // rules or Heating durations themselves.
+    assert.strictEqual(await evaluate('[typeof curingEstimateSeconds, typeof stageRuleProblem, typeof stageRuleText, typeof reflowStages, typeof stageStarts].join("|")'),
+                       'undefined|undefined|undefined|undefined|undefined');
+    // The program editor says the curing estimate the controller answered for the plan, after its answer.
+    await evaluate('mainPage="programs";programRoute="detail";selectedProgram=0;render();openProgramEditor(0)');
+    assert.strictEqual(await evaluate('document.querySelector(".edit-note").textContent'), 'Checking with the controller…');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll(".program-editor-actions button")].find(b=>b.textContent==="Save program").disabled'), false);
+    await sleep(300);
+    const estimateNote = await evaluate(`(()=>{const d={name:programEditor.name,fillStage:255,fillMinutes:0,stages:programEditor.stages.map(s=>s.kind==='Hold'?{kind:2,target:0,rate:0,minutes:s.minutes}:{kind:1,target:s.target*10,rate:s.rateTenths,minutes:0})};
+      const m=Math.ceil(answerProgramCheck(d).curingEstimateS/60);return t('UI_LAB_PROGRAM_ESTIMATE_FORMAT',t('UI_LAB_HOURS_MINUTES_LONG_FORMAT',Math.floor(m/60),m%60));})()`);
+    assert.match(estimateNote, /^Curing estimate: \d+ h \d\d min[^.]*\.$/);
+    assert.strictEqual(await evaluate('document.querySelector(".edit-note").textContent'), estimateNote);
+    // A blank name is the editor's own error.
+    await evaluate('programEditor.name="";render()');
+    assert.strictEqual(await evaluate('document.querySelector(".edit-note").textContent+"|"+document.querySelector(".edit-note").classList.contains("error")'), 'Enter a program name.|true');
+    await evaluate('cancelProgramEditor()');
+    // The stage dialog: Heating 120 C at 1.0 C/min from the planning reference 23.0 C is 97 min (the controller's plan,
+    // pending until it answers); typing 60 min asks for the nearest rate, 1.6 C/min (61 min), and says so.
+    await evaluate('openProgramEditor(-1);programEditor.name="Fill check";programEditor.stages=[{kind:"Heating",target:120,rateTenths:10,minutes:NaN}];openStageEditor(0)');
+    assert.strictEqual(await evaluate('document.getElementById("stage-minutes").value'), '…');
+    await waitFor('document.getElementById("stage-minutes").value === "97"', 30);
+    assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent'), 'Curing estimate: 1 h 37 min.');
+    await evaluate('changeStage("minutes",60)');
+    assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent'), 'Checking with the controller…');
+    await waitFor('document.getElementById("stage-rateTenths").value === "1.6" && document.getElementById("stage-minutes").value === "61"', 40);
+    const nearestNote = 'No rate gives exactly 60 min: 1.6 °C/min gives 61 min.';
+    await waitFor('document.querySelector("#stage-dialog .edit-note").textContent === ' + JSON.stringify(nearestNote), 40);
+    assert.strictEqual(await evaluate('document.querySelector(".edit-actions .primary").disabled+"|"+currentStage().rateTenths+"|"+currentStage().minutes'), 'false|16|61');
+    // An answer for an older number changes nothing that is shown.
+    await evaluate('receiveProgramCheck(answerProgramCheck({name:"",fillStage:255,fillMinutes:0,stages:[]},undefined,undefined,programCheck.number-1))');
+    await sleep(200);
+    assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent+"|"+document.getElementById("stage-minutes").value'), nearestNote + '|61');
+    // Changing the target clears the note and plans again: 100 C at 1.6 C/min from 23.0 C is 49 min.
+    await evaluate('changeStage("target",100)');
+    await waitFor('document.getElementById("stage-minutes").value === "49"', 40);
+    assert.match(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent'), /^Curing estimate: /);
+    // The controller's errors are shown from its answer; Save is refused only for them.
+    await evaluate('changeStage("target",190)');
+    await waitFor('document.querySelector("#stage-dialog .edit-note").classList.contains("error")', 40);
+    assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent+"|"+document.querySelector(".edit-actions .primary").disabled'), 'Stage 1: target must be 20–180 °C.|true');
+    await evaluate('closeStageEditor();cancelProgramEditor()');
     await evaluate('switchMain("settings")');
     // Set date & time: 31 Jan -> Feb clamps the day; Cancel changes nothing; Set moves the clock; 12-hour adds AM/PM.
     assert.strictEqual(await evaluate('(()=>{tab=\'time\';render();const before=clockOffsetMs;document.querySelector(\'.clock-card\').click();const cols=()=>[...document.querySelectorAll(\'#message-body .clock-column\')];const value=n=>cols()[n].querySelector(\'strong\').textContent;const step=(n,dir)=>cols()[n].querySelectorAll(\'button\')[dir>0?0:1].click();while(value(1)!==\'Jan\')step(1,1);while(value(0)!==\'31\')step(0,1);step(1,1);const clamped=(value(0)===String(daysInMonth(+value(2),2)))+\' \'+value(1);[...document.querySelectorAll(\'#message-actions button\')].find(b=>b.textContent===\'Cancel\').click();const unchanged=clockOffsetMs===before;document.querySelector(\'.clock-card\').click();step(2,1);[...document.querySelectorAll(\'#message-actions button\')].find(b=>b.textContent===\'Set date & time\').click();const moved=clockNow().getFullYear()===new Date().getFullYear()+1&&document.getElementById(\'message-title\').textContent===\'Date and time set\';document.getElementById(\'message\').close();clockOffsetMs=0;candidate.format=\'12-hour\';render();document.querySelector(\'.clock-card\').click();const twelve=cols().length===6&&/^(AM|PM)$/.test(value(5));document.getElementById(\'message\').close();candidate.format=\'24-hour\';render();return [clamped,unchanged,moved,twelve].join(\'|\')})()'), 'true Feb|true|true|true');

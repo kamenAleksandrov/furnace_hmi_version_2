@@ -937,6 +937,43 @@ function answerProgramCheck(d,l=checkLimitsOf(controllerLimits()),reference=cont
 // asked (programCheckAsked) and show an older answer as stale, as with the controller client.
 let programCheckAsked=0;
 function requestProgramCheck(d,onAnswer){const number=++programCheckAsked;const copy=JSON.parse(JSON.stringify(d));window.setTimeout(()=>onAnswer(answerProgramCheck(copy,undefined,undefined,number)),120);return number;}
+// WI-A06 slice 2 (owner 2026-12-02): the editors hold no program rules. The draft drawn (the stage dialog's, else the program
+// editor's) goes to the simulated controller when it differs from the last one checked, and what the editors show (the error,
+// the Heating durations, the estimate, a rate fill) is the newest answer; an older one is stale and ignored (as the screens'
+// program_check_refresh and apply_check).
+const CHECK_NAME_MAX=31;
+const freshCheck=owner=>({owner,json:'',number:0,answer:null,fillStage:255,fillMinutes:0,note:'',then:null});
+let programCheck=freshCheck(null);
+function checkContext(){return stageSession||programEditor;}
+function checkDraft(){const c=checkContext(),named=stageSession&&stageSession.owner==='library'?programCatalogue[stageSession.id]:programEditor,whole=(v,k)=>Number.isFinite(v)?Math.round(v*k):0;
+ return {name:named.name.trim()===''?'':named.name,stages:c.stages.map(s=>s.kind==='Heating'?{kind:1,target:whole(s.target,10),rate:whole(s.rateTenths,1),minutes:0}:s.kind==='Hold'?{kind:2,target:0,rate:0,minutes:whole(s.minutes,1)}:{kind:0,target:0,rate:0,minutes:0}),fillStage:programCheck.fillStage,fillMinutes:programCheck.fillStage===255?0:programCheck.fillMinutes};}
+function checkRefresh(){const c=checkContext();if(programCheck.owner!==(c||null))programCheck=freshCheck(c||null);if(!c)return;const draft=checkDraft(),json=JSON.stringify(draft);if(json===programCheck.json)return;programCheck.json=json;programCheck.answer=null;programCheck.number=requestProgramCheck(draft,receiveProgramCheck);}
+function receiveProgramCheck(a){const pc=programCheck,c=checkContext();if(!c||pc.owner!==c||a.number!==programCheckAsked||a.number!==pc.number)return;if(touchKeyboard){window.setTimeout(()=>receiveProgramCheck(a),150);return;}
+ pc.answer=a;const draft=JSON.parse(pc.json);draft.stages.forEach((s,i)=>{if(s.kind===1&&i<a.plan.length)c.stages[i].minutes=Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60);});
+ if(pc.fillStage!==255&&draft.fillStage===pc.fillStage){applyCheckFill(a,c.stages[pc.fillStage]);pc.fillStage=255;pc.fillMinutes=0;}
+ render();const then=pc.then;pc.then=null;if(then)then();}
+// The fill the controller answered: its one rate, or the nearer of the two (equally near: the slower), as the stage's rate and duration.
+function applyCheckFill(a,stage){const pc=programCheck,wanted=pc.fillMinutes*60;pc.note='';
+ if((a.fillResult===1||a.fillResult===2)&&a.fillOptions.length){let o=a.fillOptions[0];const p=a.fillOptions[1];if(p){const d0=Math.abs(o.stageS-wanted),d1=Math.abs(p.stageS-wanted);if(d1<d0||(d1===d0&&p.rate<o.rate))o=p;}
+  stage.rateTenths=o.rate;stage.minutes=Math.ceil(o.stageS/60);if(a.fillResult===2)pc.note=t('UI_LAB_STAGE_FILL_NEAREST_FORMAT',pc.fillMinutes,tenthsText(o.rate),stage.minutes);}
+ else pc.note=t(a.fillResult===4?'UI_LAB_STAGE_FILL_NO_RISE':'UI_LAB_STAGE_FILL_UNAVAILABLE');}
+// The controller's first error as the editors' text (null for a name error in the stage dialog), as the screens' check_error_text.
+function checkErrorText(a,editor){const l=controllerLimits(),h=Math.floor(l.maxCuringMinutes/60),m=l.maxCuringMinutes%60,n=a.errorStage===255?0:a.errorStage+1,r=a.errorReason;
+ switch(a.errorField){case 3:if(!editor)return null;return r===3||r===4?t('UI_LAB_PROGRAM_ERROR_NAME'):r===15||r===7||r===8?t('UI_LAB_PROGRAM_ERROR_NAME_LONG_FORMAT',CHECK_NAME_MAX):t('UI_LAB_PROGRAM_ERROR_NAME_CHARACTERS');
+ case 4:return r===3?t('UI_LAB_PROGRAM_ERROR_NO_STAGES'):t('UI_LAB_PROGRAM_ERROR_STAGES',l.maxStages);
+ case 5:return t(r===10?'UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT':'UI_LAB_STAGE_ERROR_KIND_FORMAT',n);
+ case 6:return r===11?t('UI_LAB_STAGE_ERROR_START_FORMAT',n):t(editor?'UI_LAB_PROGRAM_ERROR_TARGET_FORMAT':'UI_LAB_STAGE_ERROR_TARGET_FORMAT',n,l.minTemperature,l.maxTemperature);
+ case 7:return t(editor?'UI_LAB_PROGRAM_ERROR_RATE_FORMAT':'UI_LAB_STAGE_ERROR_RATE_FORMAT',n,tenthsText(l.minRateTenths),tenthsText(l.maxRateTenths));
+ case 8:return r===13?t('UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT',n,h,m):t(editor?'UI_LAB_PROGRAM_ERROR_DURATION_FORMAT':'UI_LAB_STAGE_ERROR_DURATION_FORMAT',n);
+ case 9:return t('UI_LAB_STAGE_ERROR_TOTAL_FORMAT',h,m);
+ default:return t('UI_LAB_PROGRAM_ERROR_NOT_ACCEPTED');}}
+// What an editor says of the draft: {text, error}. A blank name is the program editor's own error; before the newest answer it
+// is "checking" (editing goes on, Save stays); then the error, the stage dialog's fill note, else the curing estimate.
+function checkNote(editor){const pc=programCheck;if(editor&&programEditor&&programEditor.name.trim()==='')return {text:t('UI_LAB_PROGRAM_ERROR_NAME'),error:true};
+ const a=pc.owner&&pc.owner===checkContext()?pc.answer:null;if(!a)return {text:t('UI_LAB_PROGRAM_CHECKING'),error:false};
+ if(!a.valid){const text=checkErrorText(a,editor);if(text!==null)return {text,error:true};}
+ if(!editor&&pc.note)return {text:pc.note,error:false};
+ const m=Math.ceil(a.curingEstimateS/60);return {text:t(a.exceedsRecommended?'UI_LAB_PROGRAM_ESTIMATE_LONG_FORMAT':'UI_LAB_PROGRAM_ESTIMATE_FORMAT',t('UI_LAB_HOURS_MINUTES_LONG_FORMAT',Math.floor(m/60),m%60)),error:false};}
 function setPlanningReference(tenths){const ref=controllerLimits().planningReference;if(!planningChangeable())return false;const within=Number.isInteger(tenths)&&tenths>=ref.min&&tenths<=ref.max;if(within)ref.value=tenths;planningOutcome=within?'UI_LAB_SETTINGS_REFERENCE_APPLIED':'UI_LAB_SETTINGS_REFERENCE_OUT_OF_RANGE';render();return within;}
 // Manual starts inside the controller's limits (its first values are clamped, as every later change is).
 manualDraft={target:Math.min(Math.max(manualDraft.target,controllerLimits().minTemperature),controllerLimits().maxTemperature),rate:Math.min(Math.max(manualDraft.rate,controllerLimits().minRateTenths/10),controllerLimits().maxRateTenths/10)};
@@ -1580,45 +1617,22 @@ function decimalText(value){const tenths=Math.round(value*10);return tenths%10?t
 const minutesText=minutes=>t('UI_LAB_VALUE_FORMAT_MINUTES',minutes);
 function appendProgramFacts(facts,p){const top=node('div',undefined,'program-fact-row');for(const [label,value]of [['UI_LAB_STAGES',p.count],['UI_LAB_MAX_TEMPERATURE',p.maximum]]){const fact=node('div',undefined,'program-fact');fact.append(node('span',t(label)),node('strong',String(value)));top.append(fact);}const duration=node('section',undefined,'program-duration');duration.append(node('h3',t('UI_LAB_DURATION')));const values=node('div',undefined,'program-duration-values');for(const [label,value]of [['UI_LAB_DURATION_CURING',Number.isFinite(p.minutes)?minutesText(p.minutes):t('DASHBOARD_UNKNOWN')],['UI_LAB_DURATION_EST_COOLING',minutesText(p.coolingMinutes)],['UI_LAB_DURATION_EST_TOTAL',Number.isFinite(p.minutes)?minutesText(p.minutes+p.coolingMinutes):t('DASHBOARD_UNKNOWN')]]){const fact=node('div',undefined,'program-fact');fact.append(node('span',t(label)),node('strong',String(value)));values.append(fact);}duration.append(values);facts.append(top,duration);}
 function stageSummary(stage){const target=stage.kind==='Hold'?t('UI_LAB_INHERITED_TARGET'):t('UI_LAB_VALUE_FORMAT_C',stage.target);const rate=stage.kind==='Hold'?'':t('UI_LAB_RATE_FORMAT_DECIMAL',decimalText(Math.abs(stage.rateTenths||0)/10));const parts=[target];if(rate)parts.push(rate);parts.push(minutesText(stage.minutes||0));return parts.reduce((text,part)=>t('UI_LAB_DEVICE_CARD_DETAIL_FORMAT',text,part));}
-function openProgramEditor(index=-1){const source=index>=0?programCatalogue[index]:{id:null,name:t('UI_LAB_NEW_PROGRAM_NAME'),maximum:controllerLimits().maxTemperature,stages:[]};programEditor={id:index>=0?index:null,name:source.name,stages:structuredClone(source.stages),origin:mainPage};programEditor.stages.forEach(stage=>{delete stage.name;});programEditor.baseline=JSON.stringify({name:programEditor.name,stages:programEditor.stages});programStagePage=0;mainPage='program-editor';render();}
+function openProgramEditor(index=-1){const source=index>=0?programCatalogue[index]:{id:null,name:t('UI_LAB_NEW_PROGRAM_NAME'),maximum:controllerLimits().maxTemperature,stages:[]};programEditor={id:index>=0?index:null,name:source.name,stages:structuredClone(source.stages),origin:mainPage};programEditor.stages.forEach(stage=>{delete stage.name;});programEditor.baseline=programEditorShape();programStagePage=0;mainPage='program-editor';render();}
 function cancelProgramEditor(){if(!programEditor)return;const origin=programEditor.origin;programEditor=null;mainPage=origin==='programs'?'programs':'home';programRoute=origin==='programs'?'detail':'library';render();}
-// The curing estimate in seconds, as the controller makes it (furnace core/program, PROF-06): a Hold its minutes; a Heating
-// stage from the previous Heating target (the first from the planning reference) to its target at its rate, rounded up
-// to a second; a stage that does not rise takes none.
-function curingEstimateSeconds(stages){let from=controllerLimits().planningReference.value,seconds=0;for(const stage of stages){if(stage.kind==='Hold'){seconds+=stage.minutes*60;continue;}const target=stage.target*10;if(target>from&&stage.rateTenths>0)seconds+=Math.floor(((target-from)*60+stage.rateTenths-1)/stage.rateTenths);from=target;}return seconds;}
-// The first problem under the controller's stage rules, in stage order: {key, stage} (stage is the 0-based index; the curing
-// total has the stage count). `editor` picks the program editor's texts for target, rate and duration. Targets are whole
-// degrees, rates tenths of a degree per minute, durations whole minutes.
-function stageRuleProblem(stages,editor){const limits=controllerLimits();let heated=false,previous=0;
- for(let index=0;index<stages.length;index++){const stage=stages[index];let key=null;
-  if(stage.kind==='Hold'){if(!limits.holdAllowed)key='UI_LAB_STAGE_ERROR_KIND_FORMAT';else if(!heated)key='UI_LAB_STAGE_ERROR_HOLD_FIRST_FORMAT';else if(!Number.isInteger(stage.minutes)||stage.minutes<1)key=editor?'UI_LAB_PROGRAM_ERROR_DURATION_FORMAT':'UI_LAB_STAGE_ERROR_DURATION_FORMAT';else if(stage.minutes>limits.maxCuringMinutes)key='UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT';}
-  else if(!Number.isInteger(stage.target)||stage.target<limits.minTemperature||stage.target>limits.maxTemperature)key=editor?'UI_LAB_PROGRAM_ERROR_TARGET_FORMAT':'UI_LAB_STAGE_ERROR_TARGET_FORMAT';
-  else if(heated&&stage.target<=previous)key='UI_LAB_STAGE_ERROR_START_FORMAT';
-  else if(!Number.isInteger(stage.rateTenths)||stage.rateTenths<limits.minRateTenths||stage.rateTenths>limits.maxRateTenths)key=editor?'UI_LAB_PROGRAM_ERROR_RATE_FORMAT':'UI_LAB_STAGE_ERROR_RATE_FORMAT';
-  else if(!Number.isInteger(stage.minutes)||stage.minutes<1)key=editor?'UI_LAB_PROGRAM_ERROR_DURATION_FORMAT':'UI_LAB_STAGE_ERROR_DURATION_FORMAT';
-  if(key)return {key,stage:index};
-  if(stage.kind!=='Hold'){heated=true;previous=stage.target;}
- }
- if(curingEstimateSeconds(stages)>limits.maxCuringMinutes*60)return {key:'UI_LAB_STAGE_ERROR_TOTAL_FORMAT',stage:stages.length};
- return null;}
-// The problem's text: a stage's number with the controller's limit it breaks, or its longest curing.
-function stageRuleText(problem){const l=controllerLimits(),h=Math.floor(l.maxCuringMinutes/60),m=l.maxCuringMinutes%60,n=problem.stage+1;
- switch(problem.key){case 'UI_LAB_STAGE_ERROR_TOTAL_FORMAT':return t(problem.key,h,m);case 'UI_LAB_STAGE_ERROR_HOLD_LONG_FORMAT':return t(problem.key,n,h,m);
- case 'UI_LAB_STAGE_ERROR_TARGET_FORMAT':case 'UI_LAB_PROGRAM_ERROR_TARGET_FORMAT':return t(problem.key,n,l.minTemperature,l.maxTemperature);
- case 'UI_LAB_STAGE_ERROR_RATE_FORMAT':case 'UI_LAB_PROGRAM_ERROR_RATE_FORMAT':return t(problem.key,n,tenthsText(l.minRateTenths),tenthsText(l.maxRateTenths));
- default:return t(problem.key,n);}}
 // The program editor: name, stages, the stage count, then the first stage problem (M21-7d).
-function programEditorErrors(){if(!programEditor)return [t('UI_LAB_PROGRAM_ERROR_NO_DRAFT')];const errors=[],limits=controllerLimits();if(!programEditor.name.trim())errors.push(t('UI_LAB_PROGRAM_ERROR_NAME'));if(!programEditor.stages.length)errors.push(t('UI_LAB_PROGRAM_ERROR_NO_STAGES'));if(programEditor.stages.length>limits.maxStages)errors.push(t('UI_LAB_PROGRAM_ERROR_STAGES',limits.maxStages));programEditor.stages.forEach((stage,index)=>{if(stage.kind==='Cooling')errors.push(t('UI_LAB_PROGRAM_ERROR_COOLING_FORMAT',index+1));});const problem=stageRuleProblem(programEditor.stages,true);if(problem)errors.push(stageRuleText(problem));return errors;}
+function programEditorErrors(){if(!programEditor)return [t('UI_LAB_PROGRAM_ERROR_NO_DRAFT')];const note=checkNote(true);return note.error?[note.text]:[];}
 // The controller's library holds at most PROGRAM_CAPACITY programs (LVGL FURNACE_HMI_UI_LAB_MAX_PROGRAMS), hidden library ones included.
 const PROGRAM_CAPACITY=12;
 // Save: a new program is added for the session, an edited one keeps its place (and library origin); its details open.
 // `acknowledged`: the estimate the operator accepted in the advisory question (a click passes an event: none).
-function saveProgramEditor(acknowledged){const errors=programEditorErrors();if(errors.length){tell('UI_LAB_PROGRAM_NOT_ACCEPTED',errors[0]);return;}const draft=structuredClone(programEditor);
+function saveProgramEditor(acknowledged){checkRefresh();const errors=programEditorErrors();if(errors.length){tell('UI_LAB_PROGRAM_NOT_ACCEPTED',errors[0]);return;}
+ // Not yet answered: the save goes on with the answer (its plan gives the Heating durations saved).
+ if(!programCheck.answer){programCheck.then=()=>saveProgramEditor(acknowledged);return;}const draft=structuredClone(programEditor);
  if(draft.id===null&&programCatalogue.filter(p=>!p.deleted).length>=PROGRAM_CAPACITY){tell('UI_LAB_PROGRAM_NOT_ACCEPTED','UI_LAB_PROGRAM_LIBRARY_FULL');return;}
  // The simulated controller, as the controller (PROG-11, M21-7d-2): above the advisory duration it saves only an
  // acknowledged estimate, exactly that one; Cancel saves nothing.
- const estimate=curingEstimateSeconds(draft.stages),advisory=controllerLimits().recommendedMinutes;
- if(advisory&&estimate>advisory*60&&acknowledged!==estimate){$('message-title').textContent=t('UI_LAB_SAVE_ACKNOWLEDGE_TITLE');$('message-text').textContent=t('UI_LAB_SAVE_ACKNOWLEDGE_FORMAT',secondsAsMinutes(estimate));const cancel=button('UI_LAB_CANCEL',()=>$('message').close(),'cancel-action');$('message-actions').replaceChildren(cancel,button('UI_LAB_SAVE_ACKNOWLEDGE_CONFIRM',()=>{$('message').close();saveProgramEditor(estimate);},'primary'));$('message').showModal();cancel.focus();return;}
+ const estimate=programCheck.answer.curingEstimateS;
+ if(programCheck.answer.exceedsRecommended&&acknowledged!==estimate){$('message-title').textContent=t('UI_LAB_SAVE_ACKNOWLEDGE_TITLE');$('message-text').textContent=t('UI_LAB_SAVE_ACKNOWLEDGE_FORMAT',secondsAsMinutes(estimate));const cancel=button('UI_LAB_CANCEL',()=>$('message').close(),'cancel-action');$('message-actions').replaceChildren(cancel,button('UI_LAB_SAVE_ACKNOWLEDGE_CONFIRM',()=>{$('message').close();saveProgramEditor(estimate);},'primary'));$('message').showModal();cancel.focus();return;}
  controllerRequest('UI_LAB_SAVE_PROGRAM',()=>{const existing=draft.id===null?null:programCatalogue[draft.id],program=normalizeProgram({id:existing?existing.id:programCatalogue.length,name:draft.name.trim(),library:!!(existing&&existing.library),stages:draft.stages});programCatalogue[program.id]=program;controllerEvent('UI_LAB_DEVICE_CONTROL_CPU','UI_LAB_EVENT_PROGRAM_SAVED','UI_LAB_EVENT_CONFIRMED');logEvent('program-saved',{name:program.name});const origin=programEditor?programEditor.origin:'programs';programEditor=null;selectedProgram=program.id;programStagePage=0;
   // As the screens (M21-8 parity): a new program returns to Programs, an edited one to its details;
   // the controller's answer is told.
@@ -1626,7 +1640,9 @@ function saveProgramEditor(acknowledged){const errors=programEditorErrors();if(e
 // Delete: the controller removes the program; it leaves the library, Favourites and Recent programs.
 function removeProgram(id){const p=programCatalogue[id];if(!p||p.deleted)return;p.deleted=true;logEvent('program-deleted',{name:p.name});programFavourites.delete(id);const at=demoRecent.indexOf(id);if(at>=0)demoRecent.splice(at,1);if(selectedProgram===id)programRoute='library';programPage=0;}
 function deleteProgram(id){const p=programCatalogue[id];if(!p||p.deleted)return;controllerRequest('UI_LAB_EVENT_PROGRAM_DELETED',()=>{removeProgram(id);programRoute='library';tell('UI_LAB_PROGRAM_DELETED',t('UI_LAB_PROGRAM_DELETED_DETAIL_FORMAT',p.name));});}
-function programEditorDirty(){return !!programEditor&&JSON.stringify({name:programEditor.name,stages:programEditor.stages})!==programEditor.baseline;}
+// A Heating stage's duration is the controller's plan, not the operator's: it does not make the draft differ.
+function programEditorShape(){return JSON.stringify({name:programEditor.name,stages:programEditor.stages.map(s=>s.kind==='Heating'?{...s,minutes:0}:s)});}
+function programEditorDirty(){return !!programEditor&&programEditorShape()!==programEditor.baseline;}
 // Leaving asks only when the draft differs from what was opened.
 function leaveProgramEditor(){if(!programEditor)return;if(programEditorDirty())confirmAction('UI_LAB_DISCARD_CHANGES_TITLE','UI_LAB_UNSAVED_PROGRAM_DETAIL','UI_LAB_DISCARD_CHANGES',cancelProgramEditor);else cancelProgramEditor();}
 // As the screens (OPERATOR_ACTION_ADD_STAGE, M21-8 parity): a Heating stage above the previous target, at
@@ -1634,16 +1650,16 @@ function leaveProgramEditor(){if(!programEditor)return;if(programEditorDirty())c
 function addProgramStage(){const draft=programEditor,limits=controllerLimits(),last=draft.stages[draft.stages.length-1];
  const previous=last&&Number.isFinite(last.target)?last.target:limits.minTemperature-1;
  const target=Math.min(limits.maxTemperature,Math.max(limits.minTemperature,previous+1,120));
- draft.stages.push({kind:'Heating',target,rateTenths:Math.min(limits.maxRateTenths,Math.max(limits.minRateTenths,10)),minutes:95});openStageEditor(draft.stages.length-1);}
+ draft.stages.push({kind:'Heating',target,rateTenths:Math.min(limits.maxRateTenths,Math.max(limits.minRateTenths,10)),minutes:NaN});openStageEditor(draft.stages.length-1);}
 function stageCard(stage,index,onOpen){const kind=stage.kind.toLowerCase(),card=onOpen?button('',onOpen,'stage-card'):node('div',undefined,'stage-card');if(onOpen)card.setAttribute('aria-label',t('UI_LAB_EDIT_STAGE_FORMAT',index+1));const top=node('div',undefined,'stage-top');top.append(node('span',String(index+1),'stage-number stage-'+kind),node('strong',t(stage.kind==='Hold'?'UI_LAB_STAGE_CARD_HOLDING':'UI_LAB_STAGE_CARD_HEATING'),'stage-kind stage-'+kind),stageGlyph(kind));const values=node('div',undefined,'stage-values');values.append(node('strong',t('UI_LAB_VALUE_FORMAT_C',stage.target),'stage-temperature'));const detail=node('div',undefined,'stage-detail');detail.append(node('span',minutesText(stage.minutes||0),'stage-time'));if(stage.kind!=='Hold'&&stage.rateTenths)detail.append(node('span',t('UI_LAB_RATE_FORMAT_DECIMAL',decimalText(Math.abs(stage.rateTenths)/10)),'stage-rate'));card.append(top,values,detail);return card;}
 // Small segment sketch in the stage colour: rising ramp, flat hold or falling ramp.
 function stageGlyph(kind){const svg=graphElement('svg',{viewBox:'0 0 36 18',class:'stage-glyph stage-'+kind,'aria-hidden':'true'}),y=kind==='hold'?[9,9]:kind==='cooling'?[3,15]:[15,3];svg.append(graphElement('line',{x1:3,y1:y[0],x2:29,y2:y[1],stroke:'currentColor','stroke-width':2.5,'stroke-linecap':'round'}),graphElement('circle',{cx:31,cy:y[1],r:3,fill:'currentColor'}));return svg;}
-function renderProgramEditor(){mountShell(t(programEditor.id===null?'UI_LAB_NEW_DRAFT':'UI_LAB_EDIT_PROGRAM'),[],null,()=>{});const c=$('content');c.replaceChildren();const draft=programEditor;
+function renderProgramEditor(){checkRefresh();mountShell(t(programEditor.id===null?'UI_LAB_NEW_DRAFT':'UI_LAB_EDIT_PROGRAM'),[],null,()=>{});const c=$('content');c.replaceChildren();const draft=programEditor;
  // Back, the editable name, then compact stage actions share one row.
  const top=node('div',undefined,'program-toolbar');const name=button(draft.name||t('UI_LAB_PROGRAM_NAME_PLACEHOLDER'),()=>openTextKeyboard(t('UI_LAB_KEYBOARD_PROGRAM_NAME'),draft.name,value=>{draft.name=value;render();}),'program-name-field');name.setAttribute('aria-label',t('UI_LAB_KEYBOARD_PROGRAM_NAME'));const add=button('UI_LAB_ADD_STAGE_ACTION',addProgramStage,'primary compact-action');add.disabled=draft.stages.length>=controllerLimits().maxStages;const edit=button('UI_LAB_EDIT_STAGES',()=>draft.stages.length&&openStageEditor(0),'compact-action edit-action');edit.disabled=!draft.stages.length;top.append(button('UI_LAB_BACK',leaveProgramEditor),name,add,edit);c.append(top);
  const pages=Math.max(1,Math.ceil(draft.stages.length/9));programStagePage=Math.min(programStagePage,pages-1);
  if(!draft.stages.length)c.append(node('div',t('UI_LAB_EMPTY_PROGRAM_STAGES'),'device-empty editor-empty'));else{const grid=node('div',undefined,'stage-grid');for(let i=programStagePage*9;i<Math.min(draft.stages.length,programStagePage*9+9);i++)grid.append(stageCard(draft.stages[i],i,()=>openStageEditor(i)));c.append(grid);}
- const errors=programEditorErrors();if(errors.length&&draft.stages.length)c.append(node('p',errors[0],'edit-note error'));
+ const note=checkNote(true),errors=note.error?[note.text]:[];c.append(node('p',note.text,'edit-note'+(note.error?' error':'')));
  const actions=node('div',undefined,'program-editor-actions');actions.append(button('UI_LAB_CANCEL',leaveProgramEditor,'cancel-action'));if(pages>1)programPager(actions,programStagePage,pages,v=>{programStagePage=v;render();});const save=button('UI_LAB_SAVE_PROGRAM',saveProgramEditor,'primary');save.disabled=errors.length>0;actions.append(save);c.append(actions);}
 // Running graph: compact view shows the start of cooling; the operator can expand it once measured cooling runs past that window.
 let runCoolingFull=false;
@@ -2050,25 +2066,22 @@ function renderRunning(){
 }
 function openStageEditor(index){if(demoRun)return;const source=programEditor?programEditor.stages:programCatalogue[selectedProgram].stages;stageSession={id:selectedProgram,index,source:programRoute,origin:mainPage,owner:programEditor?'program-editor':'library',stages:structuredClone(source)};mainPage='stage-edit';render();}
 function currentStage(){return stageSession.stages[stageSession.index];}
-function startTemperature(){return stageSession.index===0?planningStartC():stageSession.stages[stageSession.index-1].target;}
 function inheritTargets(){for(let i=0;i<stageSession.stages.length;i++)if(stageSession.stages[i].kind==='Hold')stageSession.stages[i].target=i?stageSession.stages[i-1].target:planningStartC();}
-// The stage dialog's problems: the first one under the controller's rules (none, or one text).
-function stageErrors(){const problem=stageRuleProblem(stageSession.stages,false);return problem?[stageRuleText(problem)]:[];}
-function changeStage(key,value,redraw=true){const beforeStarts=stageSession.stages.map((_,i)=>i?stageSession.stages[i-1].target:planningStartC());const stage=currentStage();if(key==='kind'){stage.kind=value;stage.rateTenths=value==='Hold'?0:Math.max(1,Math.abs(stage.rateTenths));if(!Number.isFinite(stage.minutes))stage.minutes=1;}else if(key==='mode'){stage.rateTenths=value==='fastest'?0:10;stage.minutes=value==='fastest'?null:Math.max(1,Math.ceil(Math.abs(stage.target-startTemperature())/(stage.rateTenths/10)));}else{
- const v=Number(value);if(value===''||!Number.isFinite(v)){stage[key]=NaN;}else if(key==='rateTenths'){stage.rateTenths=Math.round(v*10);stage.minutes=stage.rateTenths>0?Math.max(1,Math.ceil(Math.abs(stage.target-startTemperature())/(stage.rateTenths/10))):NaN;}else{stage[key]=v;if(stage.kind==='Heating'){const delta=stage.target-startTemperature();if(key==='minutes')stage.rateTenths=v>0?Math.max(1,Math.ceil(delta*10/v)):NaN;else stage.minutes=stage.rateTenths>0?Math.max(1,Math.ceil(delta/(Math.abs(stage.rateTenths)/10))):NaN;}else if(stage.kind==='Cooling'&&stage.rateTenths!==0)stage.minutes=Math.max(1,Math.ceil(Math.abs(stage.target-startTemperature())/(Math.abs(stage.rateTenths)/10)));}}
- inheritTargets();for(let j=stageSession.index+1;j<stageSession.stages.length;j++){const next=stageSession.stages[j],start=stageSession.stages[j-1].target;if(start!==beforeStarts[j]&&next.kind!=='Hold'&&next.rateTenths!==0)next.minutes=Math.max(1,Math.ceil(Math.abs(next.target-start)/(Math.abs(next.rateTenths)/10)));}if(redraw)render();else{
- const errors=stageErrors(),note=document.querySelector('.edit-note');note.textContent=errors[0]||(stage.kind==='Cooling'?(stage.rateTenths===0?t('UI_LAB_COOL_FASTEST_UNKNOWN'):t('UI_LAB_CALCULATED_DURATION_FORMAT',stage.minutes)):'');note.classList.toggle('error',errors.length>0);document.querySelector('.edit-actions .primary').disabled=errors.length>0;
- for(const field of ['target','rateTenths','minutes']){const input=document.getElementById('stage-'+field);if(input&&input!==document.activeElement){const value=field==='rateTenths'?Math.abs(stage.rateTenths)/10:stage[field];input.value=Number.isFinite(value)?value:'';}}
- }
-}
-function editorField(parent,label,key,value,step=1,readonly=false){const line=node('div',undefined,'edit-field');const text=node('label',label);const id='stage-'+key;text.htmlFor=id;line.append(text);{const input=node('input');input.id=id;input.type='text';input.inputMode='none';input.step=step;input.value=typeof value==='string'?value:Number.isFinite(value)?value:'';input.readOnly=true;input.disabled=readonly;input.setAttribute('aria-label',t('UI_LAB_EDIT_FIELD_FORMAT',label));input.onclick=()=>openNumericKeyboard(label,key==='rateTenths'?Math.abs(currentStage().rateTenths)/10:currentStage()[key],{min:key==='target'?controllerLimits().minTemperature:key==='rateTenths'?controllerLimits().minRateTenths/10:step,max:key==='target'?controllerLimits().maxTemperature:key==='rateTenths'?controllerLimits().maxRateTenths/10:controllerLimits().maxCuringMinutes,step,help:t('UI_LAB_KEYPAD_RANGE_HELP')},value=>changeStage(key,value));const stepper=node('div',undefined,'field-stepper'),make=(caption,delta)=>{const b=button(caption,()=>{const live=key==='rateTenths'?Math.abs(currentStage().rateTenths)/10:currentStage()[key];changeStage(key,Math.round(((Number.isFinite(live)?live:0)+delta)*10)/10);});b.setAttribute('aria-label',t(caption==='+'?'UI_LAB_INCREASE_FIELD_FORMAT':'UI_LAB_DECREASE_FIELD_FORMAT',label));return b;};const down=make('-',-step),up=make('+',step);down.disabled=up.disabled=readonly;stepper.append(down,input,up);line.append(stepper);if(readonly)line.classList.add('is-locked');}parent.append(line);}
-// Keep heating durations consistent when a stage's starting temperature changes (move, insert, delete).
-function stageStarts(){return new Map(stageSession.stages.map((stage,i)=>[stage,i?stageSession.stages[i-1].target:planningStartC()]));}
-function reflowStages(before){inheritTargets();stageSession.stages.forEach((stage,i)=>{const start=i?stageSession.stages[i-1].target:planningStartC();if(before.get(stage)!==start&&stage.kind!=='Hold'&&stage.rateTenths>0)stage.minutes=Math.max(1,Math.ceil(Math.abs(stage.target-start)/(stage.rateTenths/10)));});}
-function moveStage(to){const from=stageSession.index,count=stageSession.stages.length;to=Math.max(0,Math.min(count-1,Math.round(to)));if(to===from)return;const before=stageStarts(),[stage]=stageSession.stages.splice(from,1);stageSession.stages.splice(to,0,stage);stageSession.index=to;reflowStages(before);render();}
-function addStageAfter(){if(stageSession.stages.length>=controllerLimits().maxStages)return;const before=stageStarts(),start=currentStage().target,target=Math.min(controllerLimits().maxTemperature,start+20);stageSession.stages.splice(stageSession.index+1,0,{kind:'Heating',target,rateTenths:10,minutes:Math.max(1,target-start)});stageSession.index++;reflowStages(before);render();}
-function deleteCurrentStage(){if(stageSession.stages.length<2)return;const before=stageStarts();stageSession.stages.splice(stageSession.index,1);stageSession.index=Math.min(stageSession.index,stageSession.stages.length-1);reflowStages(before);render();}
-function renderStageEditor(){
+// The stage dialog's problems: the controller's error for the draft (none, or one text).
+function stageErrors(){const note=checkNote(false);return note.error?[note.text]:[];}
+// An operator edit. A Heating stage's duration is never computed here: the controller's plan gives it. A typed Heating
+// duration asks the controller for the rate (the fill); a new kind, target or rate drops the fill and its note.
+function changeStage(key,value){const stage=currentStage(),pc=programCheck;
+ if(key==='kind'){const was=stage.kind;stage.kind=value;pc.note='';pc.fillStage=255;pc.fillMinutes=0;if(value==='Hold'){stage.rateTenths=0;if(!(stage.minutes>=1))stage.minutes=1;}else if(was!=='Heating'){if(!(stage.rateTenths>0))stage.rateTenths=10;stage.minutes=NaN;}}
+ else{const v=Number(value),bad=value===''||!Number.isFinite(v);
+  if(key==='minutes'&&stage.kind==='Heating'){if(!bad){stage.minutes=Math.max(1,Math.round(v));pc.fillStage=stageSession.index;pc.fillMinutes=stage.minutes;pc.note='';}}
+  else{stage[key]=bad?NaN:key==='rateTenths'?Math.round(v*10):v;if(key!=='minutes'){pc.note='';pc.fillStage=255;pc.fillMinutes=0;}}}
+ inheritTargets();render();}
+function editorField(parent,label,key,value,step=1,readonly=false){const line=node('div',undefined,'edit-field');const text=node('label',label);const id='stage-'+key;text.htmlFor=id;line.append(text);{const input=node('input');input.id=id;input.type='text';input.inputMode='none';input.step=step;input.value=typeof value==='string'?value:Number.isFinite(value)?value:'';input.readOnly=true;input.disabled=readonly;input.setAttribute('aria-label',t('UI_LAB_EDIT_FIELD_FORMAT',label));input.onclick=()=>openNumericKeyboard(label,key==='rateTenths'?Math.abs(currentStage().rateTenths)/10:currentStage()[key],{min:key==='target'?controllerLimits().minTemperature:key==='rateTenths'?controllerLimits().minRateTenths/10:step,max:key==='target'?controllerLimits().maxTemperature:key==='rateTenths'?controllerLimits().maxRateTenths/10:controllerLimits().maxCuringMinutes,step,help:t('UI_LAB_KEYPAD_RANGE_HELP')},value=>changeStage(key,value));const stepper=node('div',undefined,'field-stepper'),make=(caption,delta)=>{const b=button(caption,()=>{const live=key==='rateTenths'?Math.abs(currentStage().rateTenths)/10:currentStage()[key];if(key==='minutes'&&currentStage().kind==='Heating'&&(!Number.isFinite(live)||Math.max(1,live+delta)===live))return;changeStage(key,Math.round(((Number.isFinite(live)?live:0)+delta)*10)/10);});b.setAttribute('aria-label',t(caption==='+'?'UI_LAB_INCREASE_FIELD_FORMAT':'UI_LAB_DECREASE_FIELD_FORMAT',label));return b;};const down=make('-',-step),up=make('+',step);down.disabled=up.disabled=readonly;stepper.append(down,input,up);line.append(stepper);if(readonly)line.classList.add('is-locked');}parent.append(line);}
+function moveStage(to){const from=stageSession.index,count=stageSession.stages.length;to=Math.max(0,Math.min(count-1,Math.round(to)));if(to===from)return;const [stage]=stageSession.stages.splice(from,1);stageSession.stages.splice(to,0,stage);stageSession.index=to;inheritTargets();render();}
+function addStageAfter(){if(stageSession.stages.length>=controllerLimits().maxStages)return;const start=currentStage().target,target=Math.min(controllerLimits().maxTemperature,start+20);stageSession.stages.splice(stageSession.index+1,0,{kind:'Heating',target,rateTenths:10,minutes:NaN});stageSession.index++;inheritTargets();render();}
+function deleteCurrentStage(){if(stageSession.stages.length<2)return;stageSession.stages.splice(stageSession.index,1);stageSession.index=Math.min(stageSession.index,stageSession.stages.length-1);inheritTargets();render();}
+function renderStageEditor(){checkRefresh();
  // Draw the page the editor was opened from, then the editor above it as a dialog.
  mainPage=stageSession.origin;render();mainPage='stage-edit';
  let panel=$('stage-dialog');if(!panel){panel=node('section',undefined,'stage-dialog');panel.id='stage-dialog';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','stage-dialog-title');document.querySelector('.screen').append(panel);}
@@ -2082,14 +2095,16 @@ function renderStageEditor(){
  const middle=node('div',undefined,'stage-nav pager');middle.append(prev,name,next);top.append(remove,middle,add);c.append(top,types);
  const fields=node('div',undefined,'edit-fields');const hold=stage.kind==='Hold';editorField(fields,t('UI_LAB_STAGE_FIELD_TARGET'),'target',stage.target,1,hold);
  // Same rows for Heating and Hold; a Hold stage locks its inherited target and has no rate.
- editorField(fields,t('UI_LAB_STAGE_FIELD_RATE'),'rateTenths',hold?t('UI_LAB_STAGE_RATE_NONE'):Math.abs(stage.rateTenths)/10,0.1,hold);editorField(fields,t('UI_LAB_STAGE_FIELD_DURATION'),'minutes',stage.minutes);c.append(fields);
- const errors=stageErrors();c.append(node('p',errors[0]||'','edit-note'+(errors.length?' error':'')));
+ editorField(fields,t('UI_LAB_STAGE_FIELD_RATE'),'rateTenths',hold?t('UI_LAB_STAGE_RATE_NONE'):Math.abs(stage.rateTenths)/10,0.1,hold);editorField(fields,t('UI_LAB_STAGE_FIELD_DURATION'),'minutes',stage.kind==='Heating'&&!Number.isFinite(stage.minutes)?t('UI_LAB_VALUE_PENDING'):stage.minutes);c.append(fields);
+ const note=checkNote(false),errors=note.error?[note.text]:[];c.append(node('p',note.text,'edit-note'+(note.error?' error':'')));
  const actions=node('div',undefined,'edit-actions');actions.append(button('UI_LAB_DISCARD_CHANGES',leaveStageEditor,'danger'));const save=button('UI_LAB_SAVE_DRAFT',saveStageEditor,'primary');save.disabled=errors.length>0;actions.append(save);c.append(actions);
 }
 function hideStageDialog(){const panel=$('stage-dialog');if(!panel||panel.hidden)return;panel.hidden=true;panel.replaceChildren();document.querySelector('.body').inert=false;document.querySelector('.nav').inert=false;}
 function closeStageEditor(){const route=stageSession.source,origin=stageSession.origin,owner=stageSession.owner;stageSession=null;mainPage=owner==='program-editor'?'program-editor':origin==='loading'?'loading':'programs';programRoute=route;render();}
 function leaveStageEditor(){if(!stageSession)return;confirmAction('UI_LAB_DISCARD_STAGE_TITLE','UI_LAB_DISCARD_STAGE_DETAIL','UI_LAB_DISCARD_CHANGES',closeStageEditor);}
-function saveStageEditor(){if(!stageSession||stageErrors().length)return;if(stageSession.owner==='program-editor'){programEditor.stages=structuredClone(stageSession.stages);closeStageEditor();return;}const p=programCatalogue[stageSession.id];p.stages=structuredClone(stageSession.stages);normalizeProgram(p);closeStageEditor();}
+function saveStageEditor(){if(!stageSession||stageErrors().length)return;
+ // A stored program's stages are saved with the Heating durations of the answer; the program editor checks and plans on its own.
+ if(stageSession.owner==='library'&&!programCheck.answer){programCheck.then=saveStageEditor;return;}if(stageSession.owner==='program-editor'){programEditor.stages=structuredClone(stageSession.stages);closeStageEditor();return;}const p=programCatalogue[stageSession.id];p.stages=structuredClone(stageSession.stages);normalizeProgram(p);closeStageEditor();}
 $('nav-home').onclick=()=>switchMain('home');
 
 
