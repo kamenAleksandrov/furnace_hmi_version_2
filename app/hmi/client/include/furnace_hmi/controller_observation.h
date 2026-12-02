@@ -70,6 +70,11 @@ typedef struct {
     /** The policy permits a Continue; this occurrence was continued. */
     bool continuable;
     bool continued;
+    /** Wire 0.17 (WI-F03): a Continue's run-wide cover releases this entry's repeats now. */
+    bool covered;
+    /** Repeats a cover released, and cover budgets used up, since the entry exists. */
+    uint32_t covered_repeats;
+    uint32_t cover_exhaustions;
 } furnace_hmi_controller_fault_t;
 
 /** Warning codes of one START_PROPOSAL (wire format). */
@@ -223,6 +228,14 @@ typedef struct {
     uint32_t manual_remaining_s;
     /** AWAITING_DECISION: the time left to decide. */
     uint32_t decision_remaining_s;
+    /**
+     * Wire 0.17 (WI-E15): a measurement-loss pause's operator-assistance time
+     * left before the run ends latched; 0 when none counts.
+     */
+    uint32_t assistance_remaining_s;
+    /** Wire 0.17 (WI-F03): covered repeats of this session and of the previous one. */
+    uint32_t covered_repeats;
+    uint32_t previous_covered_repeats;
     bool setpoint_valid;
     int32_t setpoint_decicelsius;
     bool heating_requested;

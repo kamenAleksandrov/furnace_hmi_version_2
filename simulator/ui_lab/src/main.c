@@ -304,7 +304,8 @@ static void print_usage(const char *executable)
         executable
     );
     (void)fprintf(stderr, "Scenarios: disconnected, idle, running-normal, manual, paused, fault, stale, running-overrun,\n"
-                          "  cooling, overtemperature, heating-slow, sensor-fault, power-loss\n");
+                          "  cooling, overtemperature, heating-slow, sensor-fault, power-loss,\n"
+                          "  measurement-lost, covered\n");
     (void)fprintf(stderr, "Keyboard: 1-8 scenarios; H home; P programs; R running; D device; S settings; I service dialog\n");
 }
 
@@ -1163,6 +1164,64 @@ static int check_controller_alerts(ui_lab_context_t *context)
         return 3;
     }
     printf("UI lab: controller alerts, faulted Running and link loss passed.\n");
+    return 0;
+}
+
+/* WI-E15 and WI-F03 (wire 0.17, owner 2026-11-30): the pause countdown of a lost measurement follows the simulated
+ * controller without a rebuild, and a covered run shows its repeats and the cover counts in the Faults dialog. */
+static int check_assistance_and_cover(ui_lab_context_t *context)
+{
+    char text[160];
+    char clock[16];
+
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_MEASUREMENT_LOST);
+    if (!render_scenario(context) || context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
+        fprintf(stderr, "The measurement-lost scenario is not on Running\n");
+        return 3;
+    }
+    (void)snprintf(clock, sizeof(clock), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CLOCK_FORMAT), 5L, 0L);
+    (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_ASSISTANCE_NOTICE), clock);
+    lv_obj_t *notice = context->explorer.pause_notice;
+    if (notice == NULL || find_label(context->explorer.content, text) != notice) {
+        fprintf(stderr, "A paused run does not show its assistance countdown\n");
+        return 3;
+    }
+    furnace_hmi_simulator_tick(&context->simulator, 1U);
+    (void)snprintf(clock, sizeof(clock), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CLOCK_FORMAT), 4L, 59L);
+    (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_ASSISTANCE_NOTICE), clock);
+    if (!furnace_hmi_operator_screens_update(&context->explorer, furnace_hmi_simulator_state(&context->simulator)) ||
+        context->explorer.pause_notice != notice || find_label(context->explorer.content, text) != notice) {
+        fprintf(stderr, "The assistance countdown does not follow the controller\n");
+        return 3;
+    }
+
+    furnace_hmi_simulator_set_scenario(&context->simulator, FURNACE_HMI_SIM_SCENARIO_COVERED);
+    if (!render_scenario(context) || context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
+        fprintf(stderr, "The covered scenario is not on Running\n");
+        return 3;
+    }
+    (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_COVERED_REPEATS), 3);
+    if (find_label(context->explorer.content, text) == NULL || context->explorer.pause_notice == NULL ||
+        !lv_obj_has_flag(context->explorer.pause_notice, LV_OBJ_FLAG_HIDDEN)) {
+        fprintf(stderr, "A covered run does not show its repeats\n");
+        return 3;
+    }
+    (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULTS_BUTTON_FORMAT),
+                   (unsigned int)context->explorer.state->fault_total);
+    char covered[96];
+    (void)snprintf(covered, sizeof(covered), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN), 3U);
+    char used[160];
+    (void)snprintf(used, sizeof(used), "%s%s%s", covered, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_LIST_SEPARATOR),
+                   ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVER_USED_UP));
+    char earlier[96];
+    (void)snprintf(earlier, sizeof(earlier), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_EARLIER), 2U);
+    if (!tap_text(context, text) || context->explorer.modal == NULL ||
+        find_label(context->explorer.modal, used) == NULL || find_label(context->explorer.modal, earlier) == NULL ||
+        !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_CLOSE)) {
+        fprintf(stderr, "The Faults dialog does not show the cover counts\n");
+        return 3;
+    }
+    printf("UI lab: the assistance countdown and the cover counts passed.\n");
     return 0;
 }
 
@@ -2234,7 +2293,8 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
             fprintf(stderr, "The decision was not answered\n");
             return 3;
         }
-        if (context->explorer.page == FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
+        /* The covered scenario is a run in its final cooling: Return Home instead of Stop (checked on its own). */
+        if (context->explorer.page == FURNACE_HMI_OPERATOR_PAGE_RUNNING && scenario != FURNACE_HMI_SIM_SCENARIO_COVERED) {
             if (furnace_hmi_operator_screens_navigate(&context->explorer, FURNACE_HMI_OPERATOR_PAGE_HOME)) { return 3; }
             int64_t domain = context->explorer.trajectory_domain_maximum_seconds;
             if (!tap(context, FURNACE_HMI_UI_STRING_UI_LAB_FULL_VISUAL) || !tap(context, FURNACE_HMI_UI_STRING_UI_LAB_FULL_GRAPH) || domain != context->explorer.trajectory_domain_maximum_seconds) { return 3; }
@@ -2281,6 +2341,8 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
     }
     const int alerts = check_controller_alerts(context);
     if (alerts != 0) { return alerts; }
+    const int cover = check_assistance_and_cover(context);
+    if (cover != 0) { return cover; }
     const int theme = check_theme_switch(context);
     if (theme != 0) { return theme; }
     const int pseudo = check_pseudo_language(context, false);

@@ -588,6 +588,9 @@ struct furnace_hmi_operator_screens {
     int64_t trajectory_time_limit_seconds;
     lv_obj_t *trajectory_legend_label;
     lv_obj_t *cooling_toggle;
+    /* WI-E15, WI-F03 (wire 0.17): the paused run's assistance countdown and a finished run's covered repeats. */
+    lv_obj_t *pause_notice;
+    lv_obj_t *covered_notice;
     bool running_cooling_full;
     lv_obj_t *manual_readings;
     lv_obj_t *manual_marker;

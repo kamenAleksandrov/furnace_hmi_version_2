@@ -37,6 +37,8 @@ SCENARIOS = (
     "heating-slow",
     "sensor-fault",
     "power-loss",
+    "measurement-lost",
+    "covered",
 )
 
 

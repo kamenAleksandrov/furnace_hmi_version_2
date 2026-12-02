@@ -1275,6 +1275,9 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
     o->continuable_ids = s->fault_status.continuable_ids;
     o->resume_allowed = s->fault_status.resume_allowed;
     o->decision_remaining_s = s->run_status.decision_remaining_s;
+    o->assistance_remaining_s = s->run_status.assistance_remaining_s;
+    o->covered_repeats = s->run_status.covered_repeats;
+    o->previous_covered_repeats = s->run_status.previous_run.covered_repeats;
     o->unacknowledged_faults = s->fault_status.unacknowledged_count;
     o->session_fresh = s->controller.session_fresh;
     o->store_readiness = s->controller.store_readiness;
@@ -1374,6 +1377,9 @@ static void on_fault_list(furnace_hmi_controller_client_t *c,
         f->category = e->category;
         f->continuable = e->continuable;
         f->continued = e->continued;
+        f->covered = e->covered;
+        f->covered_repeats = e->covered_repeats;
+        f->cover_exhaustions = e->cover_exhaustions;
     }
 }
 

@@ -128,6 +128,9 @@ struct furnace_wire_fault_entry {
 	bool continued;
 	uint32_t first_boot;
 	uint32_t last_boot;
+	bool covered;
+	uint32_t covered_repeats;
+	uint32_t cover_exhaustions;
 };
 
 struct furnace_wire_library_entry {
@@ -196,6 +199,7 @@ struct furnace_wire_previous_run {
 	uint8_t cooling;
 	uint8_t cooling_ended_by;
 	uint32_t cooling_s;
+	uint32_t covered_repeats;
 };
 
 struct furnace_wire_run_status {
@@ -222,6 +226,7 @@ struct furnace_wire_run_status {
 	uint32_t blocking_conditions;
 	uint32_t decision_reasons;
 	uint32_t decision_remaining_s;
+	uint32_t assistance_remaining_s;
 	uint32_t run_elapsed_s;
 	uint32_t paused_s;
 	uint32_t run_nominal_s;
@@ -241,6 +246,7 @@ struct furnace_wire_run_status {
 	uint8_t outcome;
 	uint8_t curing_acceptance;
 	struct furnace_wire_previous_run previous_run;
+	uint32_t covered_repeats;
 };
 
 struct furnace_wire_ramp_progress {

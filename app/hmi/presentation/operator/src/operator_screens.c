@@ -3942,6 +3942,80 @@ static void add_faults_button(furnace_hmi_operator_screens_t *explorer, lv_obj_t
     }
 }
 
+/* m:ss of a countdown; a value that is not current is not shown as live (review M3). */
+static void format_countdown_clock(char *clock, size_t capacity, const furnace_hmi_i32_value_t *left, bool live)
+{
+    if (!live || left->validity != FURNACE_HMI_VALUE_VALIDITY_CURRENT || left->value < 0) {
+        copy_text_bounded(clock, capacity, ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN));
+    }
+    else {
+        (void)snprintf(clock, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CLOCK_FORMAT),
+                       (long)(left->value / 60), (long)(left->value % 60));
+    }
+}
+
+static void set_hidden(lv_obj_t *object, bool hidden)
+{
+    if (object != NULL && lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN) != hidden) {
+        if (hidden) { lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN); }
+        else { lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN); }
+    }
+}
+
+/*
+ * WI-E15 and WI-F03 (wire 0.17, owner 2026-11-30): a paused run counting its measurement-loss
+ * assistance time says when it ends, and a finished run says how many repeats a Continue covered.
+ * One row under the stage line on Running and under the readings on Manual; hidden unless one applies.
+ */
+static bool make_run_notices(furnace_hmi_operator_screens_t *explorer)
+{
+    explorer->pause_notice = create_label(explorer->content, "", &furnace_hmi_font_regular_14, OPERATOR_THEME_AMBER_TEXT);
+    explorer->covered_notice = create_label(explorer->content, "", &furnace_hmi_font_regular_14, OPERATOR_MUTED);
+    if (explorer->pause_notice == NULL || explorer->covered_notice == NULL) {
+        return false;
+    }
+    lv_obj_t *const notices[] = { explorer->pause_notice, explorer->covered_notice };
+    for (size_t index = 0U; index < 2U; ++index) {
+        lv_label_set_long_mode(notices[index], LV_LABEL_LONG_DOT);
+        lv_obj_set_width(notices[index], lv_pct(100));
+        lv_obj_add_flag(notices[index], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_to_index(notices[index], 1);
+    }
+    return true;
+}
+
+static void update_run_notices(furnace_hmi_operator_screens_t *explorer)
+{
+    if (explorer->pause_notice == NULL || explorer->covered_notice == NULL) {
+        return;
+    }
+    const furnace_hmi_dashboard_state_t *state = explorer->state;
+    const bool counting = state->assistance_remaining_seconds.validity != FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE;
+    char text[160];
+    if (counting) {
+        char clock[16];
+        format_countdown_clock(clock, sizeof(clock), &state->assistance_remaining_seconds, state_is_current(state));
+        (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_ASSISTANCE_NOTICE), clock);
+        lv_label_set_text(explorer->pause_notice, text);
+    }
+    else if (!lv_obj_has_flag(explorer->pause_notice, LV_OBJ_FLAG_HIDDEN)) {
+        lv_label_set_text(explorer->pause_notice, "");
+    }
+    const bool ended = state->run_state == FURNACE_HMI_RUN_STATE_COMPLETE || run_was_stopped(explorer);
+    const bool covered = !counting && ended && state->covered_repeats.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT &&
+                         state->covered_repeats.value > 0;
+    if (covered) {
+        (void)snprintf(text, sizeof(text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_COVERED_REPEATS),
+                       (int)state->covered_repeats.value);
+        lv_label_set_text(explorer->covered_notice, text);
+    }
+    else if (!lv_obj_has_flag(explorer->covered_notice, LV_OBJ_FLAG_HIDDEN)) {
+        lv_label_set_text(explorer->covered_notice, "");
+    }
+    set_hidden(explorer->pause_notice, !counting);
+    set_hidden(explorer->covered_notice, !covered);
+}
+
 /* Manual readings strip (web manualReadings): the state, then readings. Before
  * Start: Current and Est. to target, and a note. Running: Elapsed, To target,
  * Current, Setpoint, Heater demand and Est. power. The controller setpoint is
@@ -4289,6 +4363,7 @@ static bool update_manual_run_state(furnace_hmi_operator_screens_t *explorer)
             lv_obj_move_to_index(explorer->nav, -1);
         }
     }
+    update_run_notices(explorer);
     lv_obj_update_layout(explorer->root);
     return update_manual_prediction(explorer);
 }
@@ -4311,6 +4386,9 @@ static bool build_manual(furnace_hmi_operator_screens_t *explorer)
         return false;
     }
     explorer->manual_readings = readings;
+    if (!make_run_notices(explorer)) {
+        return false;
+    }
     operator_theme_info_tile(readings);
     remove_scroll(readings);
     lv_obj_set_size(readings, lv_pct(100), 50);
@@ -5150,7 +5228,7 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
     lv_obj_t *middle = create_transparent_container(explorer->content);
     lv_obj_t *actions = create_transparent_container(explorer->content);
     mark_edge_row(actions, OPERATOR_EDGE_TOP);
-    if (phase == NULL || readings == NULL || middle == NULL || actions == NULL) {
+    if (phase == NULL || readings == NULL || middle == NULL || actions == NULL || !make_run_notices(explorer)) {
         return false;
     }
     const bool compact_view = lv_obj_get_height(explorer->root) <= 400;
@@ -5367,6 +5445,7 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
         lv_obj_set_height(button, lv_pct(100));
         lv_obj_set_style_pad_hor(button, 4, LV_PART_MAIN);
     }
+    update_run_notices(explorer);
     return true;
 }
 
@@ -9465,6 +9544,8 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
     explorer->manual_marker_index = -1;
     explorer->trajectory_legend_label = NULL;
     explorer->cooling_toggle = NULL;
+    explorer->pause_notice = NULL;
+    explorer->covered_notice = NULL;
     explorer->measured_cooling_point_count = 0U;
     explorer->trajectory_time_limit_seconds = 0;
     memset(explorer->grid_lines, 0, sizeof(explorer->grid_lines));
@@ -10535,8 +10616,11 @@ static uint32_t faults_signature(const furnace_hmi_operator_screens_t *explorer)
         const furnace_hmi_fault_entry_t *f = &state->faults[index];
         const uint32_t entry = (uint32_t)f->fault_id | ((uint32_t)f->source << 8) | ((uint32_t)f->recovery << 16) |
                                ((uint32_t)f->active << 24) | ((uint32_t)f->latched << 25) |
-                               ((uint32_t)f->acknowledged << 26) | ((uint32_t)f->continuable << 27);
+                               ((uint32_t)f->acknowledged << 26) | ((uint32_t)f->continuable << 27) |
+                               ((uint32_t)f->covered << 28);
         sum = (sum ^ entry) * 16777619U;
+        sum = (sum ^ f->covered_repeats) * 16777619U;
+        sum = (sum ^ f->cover_exhaustions) * 16777619U;
     }
     for (const char *c = explorer->modal_note; *c != '\0'; ++c) {
         sum = (sum ^ (uint8_t)*c) * 16777619U;
@@ -10583,6 +10667,22 @@ static bool add_fault_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *li
                    f->active ? OPERATOR_THEME_AMBER_TEXT : OPERATOR_TEXT) == NULL ||
         panel_text(texts, status, &furnace_hmi_font_regular_13, OPERATOR_MUTED) == NULL) {
         return false;
+    }
+    /* WI-F03: what a Continue covered, for this run or earlier, and whether its cover ran out. */
+    if (f->covered || f->covered_repeats > 0U) {
+        char cover[96];
+        (void)snprintf(cover, sizeof(cover),
+                       ui_string(f->covered ? FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN
+                                            : FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_EARLIER),
+                       (unsigned int)f->covered_repeats);
+        if (f->cover_exhaustions > 0U) {
+            const size_t used = strlen(cover);
+            (void)snprintf(cover + used, sizeof(cover) - used, "%s%s", separator,
+                           ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVER_USED_UP));
+        }
+        if (panel_text(texts, cover, &furnace_hmi_font_regular_13, OPERATOR_MUTED) == NULL) {
+            return false;
+        }
     }
     if (f->recovery == FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL &&
         panel_text(texts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RESET_EXTERNAL), &furnace_hmi_font_regular_13,
@@ -10670,16 +10770,8 @@ static bool open_faults(furnace_hmi_operator_screens_t *explorer)
 
 static void format_decision_time(const furnace_hmi_operator_screens_t *explorer, char *buffer, size_t capacity)
 {
-    const furnace_hmi_i32_value_t *left = &explorer->state->decision_remaining_seconds;
     char clock[16];
-    /* A countdown not current is not shown as live (review M3). */
-    if (left->validity != FURNACE_HMI_VALUE_VALIDITY_CURRENT || left->value < 0) {
-        copy_text_bounded(clock, sizeof(clock), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN));
-    }
-    else {
-        (void)snprintf(clock, sizeof(clock), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CLOCK_FORMAT),
-                       (long)(left->value / 60), (long)(left->value % 60));
-    }
+    format_countdown_clock(clock, sizeof(clock), &explorer->state->decision_remaining_seconds, true);
     (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_TIME_FORMAT), clock);
 }
 
@@ -12791,6 +12883,7 @@ static bool update_observation(furnace_hmi_operator_screens_t *explorer, const f
     }
     if (explorer->home_remaining) { format_remaining(text, sizeof(text), &state->remaining_seconds); lv_label_set_text(explorer->home_remaining, text); }
     update_running_readings(explorer);
+    update_run_notices(explorer);
     lv_obj_update_layout(explorer->root);
     return explorer->trajectory == NULL || update_trajectory(explorer);
 }

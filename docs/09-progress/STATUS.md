@@ -1,5 +1,15 @@
 # Project status
 
+**Fact (2026-11-30, wire 0.17 presentation, draft):** the pause countdown (WI-E15) and the cover
+counts (WI-F03), by the owner's decisions of 2026-11-30, on the codec synced to wire 0.17
+(firmware PR #86). Details in the Phase 21 plan ("Wire 0.17 sync").
+- **Screens:** a paused run counting a measurement-loss assistance time shows "Measurement lost -
+  the run ends in m:ss unless the measurement returns" on Running and Manual; the Faults dialog
+  and a finished run show what a Continue covered. Texts are catalogue strings.
+- **Labs and demo:** scenarios `measurement-lost` and `covered` in the UI lab and the web demo.
+- **Open:** the human reviews; the controller's rules for Resume and for the end at zero are the
+  firmware's, simulated only here.
+
 **Fact (2026-11-24, Phase 21 M21-8, draft):** the M3 operator workflows run through the HMI's own
 screens against the controller (owner 2026-11-24: through the screens; the web demo runs the same
 scenarios; recurrence summaries are an M3 gap). Stacked on M21-7e-2; the controller is furnace 7e-1

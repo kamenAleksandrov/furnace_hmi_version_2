@@ -187,3 +187,21 @@ reconnection during a session, a protective trip that is not offered for recover
 log. `tools/hmi_web_demo_workflows.cjs` runs the same operator steps in the web demo against its
 simulated controller, for parity only. This does not establish recurrence summaries (furnace
 WI-F03), an operator end of the final cooling, the production link, or anything on hardware.
+
+## Wire 0.17 presentation evidence - 2026-11-30 (WI-E15, WI-F03)
+
+Owner decisions of 2026-11-30, on the codec synced to wire 0.17 (firmware PR #86): the pause banner
+counts a measurement-loss pause down (WI-E15), and the cover counts of a Continue are shown
+(WI-F03).
+
+| Behaviour | Where it is checked |
+|---|---|
+| A paused run counting its assistance time shows "Measurement lost - the run ends in m:ss unless the measurement returns" on Running and on Manual; it follows each observation without rebuilding the page; a value that is not current, or a lost link, shows "Unknown"; nothing shows when no time counts | `tests/presentation/operator` (`assistance_countdown`, `cover_manual`, `cover_running`); `check_assistance_and_cover` in the UI lab smoke test; `tools/hmi_web_demo_p1_smoke.cjs` |
+| A completed or stopped run shows "Covered repeats: n" when n is current and above zero | the same checks (`covered_summary`) |
+| The Faults dialog tells per entry "Continued for this run", or "n repeats were covered", with "cover used up" when a cover ran out, and follows a change of the counts | `cover_dialog`; the UI lab check; the web smoke test |
+| Both cases can be played in both labs | UI lab scenarios `measurement-lost` and `covered`; web demo scenarios of the same names |
+
+Limits: host and lab checks only. The countdown, the counts and the Resume rules are the
+controller's; the labs and the demo simulate them (the demo ends nothing at zero). The web demo
+cannot start a Manual run in a measurement-loss pause; the Manual page shows the same notice
+through the shared code and the screen checks.
