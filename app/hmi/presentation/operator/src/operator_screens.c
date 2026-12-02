@@ -11557,6 +11557,9 @@ static const char *fault_reply_text(furnace_hmi_operator_request_kind_t kind, ui
         [5] = FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_5,
         [6] = FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_6,
         [8] = FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_8,
+        /* Wire 0.17 amendment, WI-F08: the fault's recovery rule. */
+        [9] = FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_9,
+        [10] = FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_10,
     };
     /* An acknowledgement fails only as NOT_FOUND; a recovery names its reply (0: not found). */
     if (kind == FURNACE_HMI_OPERATOR_REQUEST_FAULT_ACKNOWLEDGE || reply == 0U) {
@@ -12464,6 +12467,12 @@ static bool add_fault_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *li
     }
     if (f->recovery == FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL &&
         panel_text(texts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RESET_EXTERNAL), &furnace_hmi_font_regular_13,
+                   OPERATOR_MUTED) == NULL) {
+        return false;
+    }
+    /* WI-F08: only a service action recovers it, so no Recover is offered. */
+    if (f->recovery == FURNACE_HMI_FAULT_RECOVERY_SERVICE &&
+        panel_text(texts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_SERVICE_NEEDED), &furnace_hmi_font_regular_13,
                    OPERATOR_MUTED) == NULL) {
         return false;
     }

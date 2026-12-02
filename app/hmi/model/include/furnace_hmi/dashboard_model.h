@@ -175,6 +175,8 @@ typedef enum {
     FURNACE_HMI_FAULT_RECOVERY_OPERATOR,
     /** A protective trip: reset outside software. */
     FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL,
+    /** A latch only a service action recovers; no client has that path (wire 0.17 amendment, WI-F08). */
+    FURNACE_HMI_FAULT_RECOVERY_SERVICE,
     FURNACE_HMI_FAULT_RECOVERY_COUNT,
 } furnace_hmi_fault_recovery_t;
 

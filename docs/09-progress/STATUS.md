@@ -1,5 +1,11 @@
 # Project status
 
+**Fact (2026-12-01, furnace WI-F08 recovery rules, draft; merged only after the furnace safety review):** the controller's per-fault recovery rules (furnace FAULT-14, owner 2026-12-01) reach the screens. Stacked on WI-H13-c2 (#36). No codec change: the wire 0.17 amendment adds values only.
+- **Fault entries:** `recovery` 7 (`SERVICE_REQUEST`) maps to `FURNACE_HMI_FAULT_RECOVERY_SERVICE`. Such an entry says "Recovery needs a service technician." and offers no Recover, because no client has the service path.
+- **Replies:** recovery reply 9 (`SERVICE_REQUIRED`) and 10 (`OBSERVATION_PENDING`) have their own texts in the Faults dialog. 10 is a wait ("Keep the furnace idle and steady for its observation time, then try again."), not a failure.
+- **Labs and web demo:** the web demo renders a service-only entry the same way. The simulated controllers never produce one: the controller gives every fault the `OPERATOR` rule until the safety review chooses others.
+- **Checks:** client "fault entries" (code 7); `fault_commands` 315-319 (service note, no Recover; replies 10 and 9); web smoke (service-only entry).
+
 **Fact (2026-12-01, furnace WI-H13-c2 health dashboard, draft):** Device > Health is now the dashboard the owner chose on 2026-12-01 (ADR-0020): sections for sensors, runtime, communication, storage and recording, and maintenance, each opening its details. Stacked on WI-H13-c1 (#35).
 - **Dashboard:** the overall state and the fault counts, then one card per section.
   - Runtime, Communication and Storage & recording each show their worst part, ranked FAULT, WARNING, UNKNOWN, OK as the controller ranks its overall state, and name it ("+n more" when others share it).

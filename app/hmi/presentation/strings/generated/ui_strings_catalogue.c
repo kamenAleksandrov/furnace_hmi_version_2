@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1324 of 1324 strings; missing entries are NULL and fall back to English. */
+/* en: 1327 of 1327 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -159,6 +159,9 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_5] = "Acknowledge the fault first.",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_6] = "The controller's checks are not valid yet. Try again shortly.",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_8] = "Stop the run first.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_9] = "Only a service technician can recover this fault.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_10] = "Keep the furnace idle and steady for its observation time, then try again.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_SERVICE_NEEDED] = "Recovery needs a service technician.",
     [FURNACE_HMI_UI_STRING_UI_LAB_DECISION_TITLE_FORMAT] = "Decision needed: %s",
     [FURNACE_HMI_UI_STRING_UI_LAB_DECISION_DETAIL] = "The cure may be affected. Heating holds the last setpoint until you decide; without a decision in time, heating stops and the run pauses.",
     [FURNACE_HMI_UI_STRING_UI_LAB_DECISION_TITLE] = "Decision needed",

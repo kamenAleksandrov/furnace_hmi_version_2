@@ -788,6 +788,42 @@ static int fault_commands(const char **failure)
         !shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_FAULT_7)) {
         return failed(failure, "The Faults dialog does not follow the controller's list.", 308);
     }
+
+    /* WI-F08: a latch whose rule needs the service path says so and offers no Recover. */
+    state.fault_count = 2U;
+    state.fault_total = 2U;
+    fault_entry(1U, 15U, false, true, true, FURNACE_HMI_FAULT_RECOVERY_SERVICE);
+    if (!update() || !shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_FAULT_15) ||
+        !shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_FAULT_SERVICE_NEEDED) ||
+        modal_button(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RECOVER) != NULL) {
+        return failed(failure, "A service-only latch does not say service is needed, or offers Recover.", 315);
+    }
+    /* An observation still running is a wait; a service-only answer names the service. */
+    fault_entry(1U, 17U, false, true, true, FURNACE_HMI_FAULT_RECOVERY_OPERATOR);
+    if (!update() || shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_FAULT_SERVICE_NEEDED)) {
+        return failed(failure, "The service note stays on an entry the operator may recover.", 316);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RECOVER));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_FAULT_RECOVERY, 43U, &request) || request.fault_id != 17U) {
+        return failed(failure, "Recover is not a request for the entry.", 317);
+    }
+    answer(&state.command_feedback, 43U, FURNACE_HMI_FEEDBACK_REJECTED, 10U);
+    if (!update() || !shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_10)) {
+        return failed(failure, "An observation still running is not shown as a wait.", 318);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RECOVER));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_FAULT_RECOVERY, 44U, &request)) {
+        return failed(failure, "Recover is not offered again.", 319);
+    }
+    answer(&state.command_feedback, 44U, FURNACE_HMI_FEEDBACK_REJECTED, 9U);
+    if (!update() || !shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_RECOVERY_REPLY_9)) {
+        return failed(failure, "A refusal that needs the service path is not explained.", 319);
+    }
+    state.fault_count = 1U;
+    state.fault_total = 1U;
+    if (!update()) {
+        return failed(failure, "The status was refused.", 312);
+    }
     furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE));
     if (screens.modal != NULL) {
         return failed(failure, "The Faults dialog cannot be closed.", 309);

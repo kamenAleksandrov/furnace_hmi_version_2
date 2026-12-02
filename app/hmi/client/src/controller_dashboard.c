@@ -191,6 +191,8 @@ static furnace_hmi_fault_recovery_t recovery_of(uint8_t code)
         return FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL;
     case 6U:
         return FURNACE_HMI_FAULT_RECOVERY_OPERATOR;
+    case 7U:
+        return FURNACE_HMI_FAULT_RECOVERY_SERVICE; /* wire 0.17 amendment, WI-F08 */
     default:
         return FURNACE_HMI_FAULT_RECOVERY_UNKNOWN; /* 4 is no longer produced */
     }
