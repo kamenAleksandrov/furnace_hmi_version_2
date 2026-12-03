@@ -1,5 +1,7 @@
 # Project status
 
+**Fact (2026-12-03, furnace WI-H11 coverage audit, draft):** [RELEASE_COVERAGE_AUDIT.md](../06-testing/RELEASE_COVERAGE_AUDIT.md) reviews 137 rows (requirements, protocol requirements, backlog rows, workflows) at `b24d87d`: 48 covered, 67 partial, 16 missing, 2 document only, 4 deferred. Main gaps: no live Hold presentation (REQ-FUN-024, contrary to the WI-H03 notes), live run readings and degraded mode not presented, Start safeguards untested; decisions needed on COOL in the editor, run reuse, the service period, Light and HMI health supervision. TRACEABILITY.md has stale cells (listed). An agent did the sweep; the main citations were checked by hand. No code change.
+
 **Fact (2026-12-02, end-to-end workflows for furnace WI-E13):** the client and operator workflows follow the controller's measurement-loss pause (furnace SENS-10, WI-E13, firmware #80). Before this, the full client suite failed from test_b on and operator W5 failed against the firmware stack.
 - **Client `test_b_sensor_fault_and_recovery`:**
   - A lost sensor pauses the Manual session: no heating requested, nothing latched, the assistance time counting.
