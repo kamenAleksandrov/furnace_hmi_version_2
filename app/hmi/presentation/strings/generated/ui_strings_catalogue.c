@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1371 of 1371 strings; missing entries are NULL and fall back to English. */
+/* en: 1376 of 1376 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -1279,6 +1279,11 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_SETTINGS_SUBTITLE_RECORDING] = "What the furnace controller records, and how often.",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE] = "Temperature trace",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH] = "Health snapshots",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES] = "Sensor temperatures",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUTPUTS] = "Heater and fan outputs",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_PROGRESS] = "Run progress",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_LINK] = "Link statistics",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_RUNTIME] = "Runtime statistics",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STREAM_FORMAT] = "Stream %u",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS] = "Event log",
     [FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ALWAYS_ON] = "Always on",

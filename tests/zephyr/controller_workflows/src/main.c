@@ -894,9 +894,12 @@ ZTEST(controller_workflows, test_h_recording_settings)
            recording.count, recording.streams[0].stream, recording.streams[0].enabled,
            (unsigned int)recording.streams[0].interval_ms, (unsigned int)recording.streams[0].min_ms,
            (unsigned int)recording.streams[0].max_ms, recording.streams[0].operator_adjustable);
-    zassert_equal(recording.count, 2U, "TRACE and HEALTH");
-    zassert_equal(recording.streams[0].stream, FURNACE_HMI_RECORDING_STREAM_TRACE);
-    zassert_equal(recording.streams[1].stream, FURNACE_HMI_RECORDING_STREAM_HEALTH);
+    /* Furnace WI-J12-b (wire 0.18 amendment): the trace, health, then the five DIAG-08 streams in order. */
+    zassert_equal(recording.count, 7U, "TRACE, HEALTH and the DIAG-08 streams");
+    for (uint8_t i = 0U; i < 7U; ++i) {
+        zassert_equal(recording.streams[i].stream, (uint8_t)(i + 1U), "stream at %u", i);
+    }
+    zassert_equal(recording.streams[6].stream, FURNACE_HMI_RECORDING_STREAM_RUNTIME_STATS);
     zassert_true(recording.streams[0].min_ms <= recording.streams[0].interval_ms &&
                      recording.streams[0].interval_ms <= recording.streams[0].max_ms,
                  "the interval lies within its bounds");

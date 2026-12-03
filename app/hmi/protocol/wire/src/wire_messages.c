@@ -820,7 +820,7 @@ static void io_msg_diag_config_request(struct wire_io *io,
 static void io_msg_recording_change(struct wire_io *io, struct furnace_wire_recording_change *m)
 {
 	io_envelope(io, &m->envelope);
-	io_enum8(io, &m->stream, 0U, 2U);
+	io_enum8(io, &m->stream, 0U, 7U);
 	io_bool(io, &m->enabled);
 	io_u32(io, &m->interval_ms);
 }
@@ -1226,7 +1226,7 @@ static void io_msg_event_history_page(struct wire_io *io, struct furnace_wire_ev
 static void io_msg_diag_config(struct wire_io *io, struct furnace_wire_diag_config *m)
 {
 	io_u32(io, &m->request_id);
-	io_count(io, &m->streams_count, 4U);
+	io_count(io, &m->streams_count, 8U);
 	for (uint8_t i = 0U; (i < m->streams_count) && !io->failed; i++) {
 		io_recording_stream(io, &m->streams[i]);
 	}

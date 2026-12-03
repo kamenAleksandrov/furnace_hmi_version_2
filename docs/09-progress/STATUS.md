@@ -1,5 +1,12 @@
 # Project status
 
+**Fact (2026-12-03, wire 0.18 amendment: seven recording streams, furnace WI-J12-b, draft, stacked on #41):** the codec is synced to firmware `5c91613` (PR #97): `DIAG_CONFIG` carries up to 8 streams and `RECORDING_CHANGE` names streams 0 to 7.
+- **Model:** `FURNACE_HMI_CONTROLLER_RECORDING_STREAMS` 8; stream numbers 3 to 7 named (Sensor temperatures, Heater and fan outputs, Run progress, Link statistics, Runtime statistics).
+- **Settings > Recording (both presentations):** two streams per page, the event log's row below them with the pager beside it; the tab opens on its first page. A paging choice of the agent (ADR-0020), open to the owner.
+- **Labs and web demo (SIMULATION ONLY):** the simulated controller offers the seven streams (trace, temperatures and outputs adjustable; health, progress, link and runtime engineering-only, the last two off).
+- **Checks:** operator recording checks 1222 and 1223 (pages, the next page's streams); the web smoke test checks the pager, the second page and the last.
+- **Results:** GCC `host-debug` 19/19; MSVC core 16/16, desktop 19/19, UI lab 18/18; web smoke passes; Twister native_sim suites pass and qemu_x86 (Windows) builds; end to end against firmware `link_pty` at `5c91613`: client 14/14 (test_h now expects the seven streams), operator 8/8.
+
 **Fact (2026-12-03, wire 0.18 health subsystems, furnace WI-J12-a, draft):** the codec is synced to firmware `8a6cee3` (PR #96): `HEALTH` carries up to 16 subsystems, and a 0.17 controller is refused at `HELLO`.
 - **Model and client:** `FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS` 16; a 14-subsystem report is kept whole (client test "health").
 - **Health dashboard (both presentations):**
