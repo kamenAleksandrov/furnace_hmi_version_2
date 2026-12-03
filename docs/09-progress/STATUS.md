@@ -1,5 +1,12 @@
 # Project status
 
+**Fact (2026-12-03, furnace WI-A06 editing helpers, slice 3, draft):** a stored program's Heating durations and graph come from the controller's check when it opens (owner 2026-12-03, HMI-A06-STORED-PREVIEW: check on opening). From `main`; no wire change.
+- **Screens:** Program detail and Program stages hand the stored program shown to the check, as the editors do (`stored_program_shown`). A stored Heating stage shows the plan of the answer, "…" until it comes; the detail graph says "Checking with the controller…" (or unanswered, refused) until then. An identical draft already answered is not checked again; new limits or a new planning reference check it again. Hold durations stay the operator's.
+- **Removed:** the Zephyr app's ramp-minutes math in `operator_library.c`; it now gives no Heating minutes. The labs' stored Heating minutes are no longer shown (the first Epoxy stage reads the plan's 57 min, not 50). This was the last copied duration math in the HMI.
+- **Web demo (SIMULATION ONLY):** the same (`storedProgramShown`, `plannedProgram`); the answer is kept, never written into the stored program.
+- **Checks:** operator content checks 1090 to 1100 (`stored_preview_checks`), written first (failed first at 1092). The Zephyr operator suite's library test now expects no derived Heating minutes. The web smoke test checks the detail page's waiting text, the graph after the answer and the planned durations; run against the unchanged demo it failed (50 min shown).
+- **Results:** GCC `host-debug` 19/19; MSVC core 16/16, desktop 19/19, UI lab 18/18; web smoke passes; Twister native_sim: 46/46 test cases; end to end against firmware `link_pty` at main `2f6c9de`: client 14/14, operator 8/8.
+
 **Fact (2026-12-02, end-to-end workflows for furnace WI-E13):** the client and operator workflows follow the controller's measurement-loss pause (furnace SENS-10, WI-E13, firmware #80). Before this, the full client suite failed from test_b on and operator W5 failed against the firmware stack.
 - **Client `test_b_sensor_fault_and_recovery`:**
   - A lost sensor pauses the Manual session: no heating requested, nothing latched, the assistance time counting.

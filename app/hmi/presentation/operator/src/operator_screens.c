@@ -558,6 +558,8 @@ static void load_stage_draft(furnace_hmi_operator_screens_t *explorer, uint8_t i
 /* One source for summaries, nodes and stage cards: the stored stage, or the
  * open edit session's copy of it. Nothing here reaches the controller until
  * the operator saves the program. */
+static int32_t planned_minutes(const furnace_hmi_operator_screens_t *explorer, size_t index);
+
 static operator_stage_fixture_t program_stage(const furnace_hmi_operator_screens_t *explorer, size_t index)
 {
     const furnace_hmi_operator_program_t *program = selected_program_entry(explorer);
@@ -581,7 +583,10 @@ static operator_stage_fixture_t program_stage(const furnace_hmi_operator_screens
         stage.name = stage.kind;
         stage.target_c = stored->target_c;
         stage.delta_c_per_minute = stored->rate_tenths_c_per_minute;
-        stage.duration_minutes = stored->minutes;
+        /* A Hold's duration is the operator's; a Heating stage's is the controller's plan of the
+         * draft shown, unknown until it comes (WI-A06 slice 3: no duration math in the HMI). */
+        stage.duration_minutes = stored->kind == FURNACE_HMI_OPERATOR_STAGE_HOLD ? stored->minutes
+                                                                                : planned_minutes(explorer, index);
     }
     if (explorer->staged_program == explorer->selected_program &&
         index < FURNACE_HMI_OPERATOR_MAX_STAGES && explorer->staged_valid[index]) {
@@ -939,10 +944,23 @@ static bool editing_offered(const furnace_hmi_operator_screens_t *explorer)
 
 static bool text_is_blank(const char *text);
 
-/* A draft is being edited: the program editor, or the stage dialog of a stored program. */
+/*
+ * A stored program is shown with its plan: Program detail or Program stages, nothing edited
+ * (WI-A06 slice 3, owner 2026-12-03: its graph and Heating durations come from the controller's
+ * check when it opens).
+ */
+static bool stored_program_shown(const furnace_hmi_operator_screens_t *explorer)
+{
+    return !explorer->program_editor_active && !explorer->stage_session_open &&
+           (explorer->page == FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL ||
+            explorer->page == FURNACE_HMI_OPERATOR_PAGE_PROGRAM_STAGES) &&
+           program_authored_stage_count(selected_program_entry(explorer)) > 0U;
+}
+
+/* A draft is checked: the program editor's, the stage dialog's, or a stored program shown. */
 static bool editing_draft_shown(const furnace_hmi_operator_screens_t *explorer)
 {
-    return explorer->program_editor_active || explorer->stage_session_open;
+    return explorer->program_editor_active || explorer->stage_session_open || stored_program_shown(explorer);
 }
 
 /* The name the draft is checked with: the program editor's as typed, else the stored program's. */
@@ -990,6 +1008,20 @@ static const furnace_hmi_program_check_answer_t *current_answer(const furnace_hm
         return NULL;
     }
     return &explorer->check.answer;
+}
+
+static int32_t minutes_of_seconds(uint32_t seconds);
+
+/* A Heating stage's planned minutes from the answer of the draft shown; unknown without one. */
+static int32_t planned_minutes(const furnace_hmi_operator_screens_t *explorer, size_t index)
+{
+    const furnace_hmi_program_check_answer_t *a = editing_draft_shown(explorer) ? current_answer(explorer) : NULL;
+    if (a == NULL || index >= a->plan_count) {
+        return OPERATOR_MINUTES_UNKNOWN;
+    }
+    const uint32_t from = index == 0U ? 0U : a->plan[index - 1U].end_s;
+    const uint32_t end = a->plan[index].end_s;
+    return minutes_of_seconds(end > from ? end - from : 0U);
 }
 
 /* A stage of the draft not yet copied into the session is copied as it is shown. */
@@ -6030,6 +6062,17 @@ static bool build_program_detail(furnace_hmi_operator_screens_t *explorer)
     }
     lv_obj_set_grid_cell(graph, LV_GRID_ALIGN_STRETCH, 0, 3, LV_GRID_ALIGN_STRETCH, 0, 1);
     lv_obj_set_grid_cell(facts, LV_GRID_ALIGN_STRETCH, 3, 1, LV_GRID_ALIGN_STRETCH, 0, 1);
+    if (current_answer(explorer) == NULL) {
+        /* WI-A06 slice 3: no curve until the controller's plan of it; where the check stands. */
+        char note[112];
+        (void)program_check_note(explorer, false, note, sizeof(note));
+        lv_obj_t *waiting = create_label(graph, note, &furnace_hmi_font_regular_15, OPERATOR_MUTED);
+        if (waiting == NULL) {
+            return false;
+        }
+        lv_obj_center(waiting);
+        return true;
+    }
     return fill_program_graph(explorer, graph);
 }
 
@@ -15435,7 +15478,9 @@ bool furnace_hmi_operator_screens_set_program_check(furnace_hmi_operator_screens
         (void)apply_check(explorer); /* a fill changes the draft: the redraw checks it again */
     }
     if (editing_draft_shown(explorer) && (explorer->page == FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
-                                          explorer->page == FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR)) {
+                                          explorer->page == FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR ||
+                                          stored_program_shown(explorer))) {
+        /* WI-A06 slice 3: a stored program's plan replaces "Checking…" as it comes. */
         return rebuild_page_keeping_modal(explorer);
     }
     return true;

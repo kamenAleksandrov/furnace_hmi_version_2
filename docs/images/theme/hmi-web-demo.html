@@ -944,12 +944,15 @@ function requestProgramCheck(d,onAnswer){const number=++programCheckAsked;const 
 const CHECK_NAME_MAX=31;
 const freshCheck=owner=>({owner,json:'',number:0,answer:null,fillStage:255,fillMinutes:0,note:'',then:null});
 let programCheck=freshCheck(null);
-function checkContext(){return stageSession||programEditor;}
-function checkDraft(){const c=checkContext(),named=stageSession&&stageSession.owner==='library'?programCatalogue[stageSession.id]:programEditor,whole=(v,k)=>Number.isFinite(v)?Math.round(v*k):0;
+// WI-A06 slice 3 (owner 2026-12-03): a stored program shown on Program detail or stages is checked when it opens; its Heating
+// durations and graph are the answer's plan, "Checking with the controller…" until then (as the screens' stored_program_shown).
+function storedProgramShown(){const p=programCatalogue[selectedProgram];return !stageSession&&!programEditor&&mainPage==='programs'&&(programRoute==='detail'||programRoute==='stages')&&p&&p.stages.length?p:null;}
+function checkContext(){return stageSession||programEditor||storedProgramShown();}
+function checkDraft(){const c=checkContext(),named=stageSession&&stageSession.owner==='library'?programCatalogue[stageSession.id]:programEditor||c,whole=(v,k)=>Number.isFinite(v)?Math.round(v*k):0;
  return {name:named.name.trim()===''?'':named.name,stages:c.stages.map(s=>s.kind==='Heating'?{kind:1,target:whole(s.target,10),rate:whole(s.rateTenths,1),minutes:0}:s.kind==='Hold'?{kind:2,target:0,rate:0,minutes:whole(s.minutes,1)}:{kind:0,target:0,rate:0,minutes:0}),fillStage:programCheck.fillStage,fillMinutes:programCheck.fillStage===255?0:programCheck.fillMinutes};}
 function checkRefresh(){const c=checkContext();if(programCheck.owner!==(c||null))programCheck=freshCheck(c||null);if(!c)return;const draft=checkDraft(),json=JSON.stringify(draft);if(json===programCheck.json)return;programCheck.json=json;programCheck.answer=null;programCheck.number=requestProgramCheck(draft,receiveProgramCheck);}
 function receiveProgramCheck(a){const pc=programCheck,c=checkContext();if(!c||pc.owner!==c||a.number!==programCheckAsked||a.number!==pc.number)return;if(touchKeyboard){window.setTimeout(()=>receiveProgramCheck(a),150);return;}
- pc.answer=a;const draft=JSON.parse(pc.json);draft.stages.forEach((s,i)=>{if(s.kind===1&&i<a.plan.length)c.stages[i].minutes=Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60);});
+ pc.answer=a;if(c===storedProgramShown()){render();return;}const draft=JSON.parse(pc.json);draft.stages.forEach((s,i)=>{if(s.kind===1&&i<a.plan.length)c.stages[i].minutes=Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60);});
  if(pc.fillStage!==255&&draft.fillStage===pc.fillStage){applyCheckFill(a,c.stages[pc.fillStage]);pc.fillStage=255;pc.fillMinutes=0;}
  render();const then=pc.then;pc.then=null;if(then)then();}
 // The fill the controller answered: its one rate, or the nearer of the two (equally near: the slower), as the stage's rate and duration.
@@ -1604,6 +1607,7 @@ let programRoute='library',programPage=0,programStagePage=0,selectedProgram=0;
 const programFavourites=new Set();
 function programListed(id){const p=programCatalogue[id];return !!p&&!p.deleted&&(!p.library||demoFixtures.program!=='empty');}
 function visiblePrograms(){return programCatalogue.filter(p=>programListed(p.id));}
+function plannedProgram(p){const pc=programCheck,a=pc.owner===p?pc.answer:null;return {...p,stages:p.stages.map((s,i)=>s.kind==='Hold'?s:{...s,minutes:a&&i<a.plan.length?Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60):NaN})};}
 function openProgram(index){selectedProgram=index;programRoute='detail';programStagePage=0;render();}
 function stageEditorPreview(index){openStageEditor(index);}
 function pager(page,pages,set){const box=node('div',undefined,'pager'),prev=button('\u2039',()=>set(page-1),'nav-action'),next=button('\u203a',()=>set(page+1),'nav-action');prev.setAttribute('aria-label',t('UI_LAB_PREVIOUS_PAGE'));next.setAttribute('aria-label',t('UI_LAB_NEXT_PAGE'));prev.disabled=page===0;next.disabled=page===pages-1;const label=node('span',t('UI_LAB_PAGE_FORMAT',page+1,pages),'pager-label');label.setAttribute('aria-live','polite');box.append(prev,label,next);return box;}
@@ -1651,7 +1655,7 @@ function addProgramStage(){const draft=programEditor,limits=controllerLimits(),l
  const previous=last&&Number.isFinite(last.target)?last.target:limits.minTemperature-1;
  const target=Math.min(limits.maxTemperature,Math.max(limits.minTemperature,previous+1,120));
  draft.stages.push({kind:'Heating',target,rateTenths:Math.min(limits.maxRateTenths,Math.max(limits.minRateTenths,10)),minutes:NaN});openStageEditor(draft.stages.length-1);}
-function stageCard(stage,index,onOpen){const kind=stage.kind.toLowerCase(),card=onOpen?button('',onOpen,'stage-card'):node('div',undefined,'stage-card');if(onOpen)card.setAttribute('aria-label',t('UI_LAB_EDIT_STAGE_FORMAT',index+1));const top=node('div',undefined,'stage-top');top.append(node('span',String(index+1),'stage-number stage-'+kind),node('strong',t(stage.kind==='Hold'?'UI_LAB_STAGE_CARD_HOLDING':'UI_LAB_STAGE_CARD_HEATING'),'stage-kind stage-'+kind),stageGlyph(kind));const values=node('div',undefined,'stage-values');values.append(node('strong',t('UI_LAB_VALUE_FORMAT_C',stage.target),'stage-temperature'));const detail=node('div',undefined,'stage-detail');detail.append(node('span',minutesText(stage.minutes||0),'stage-time'));if(stage.kind!=='Hold'&&stage.rateTenths)detail.append(node('span',t('UI_LAB_RATE_FORMAT_DECIMAL',decimalText(Math.abs(stage.rateTenths)/10)),'stage-rate'));card.append(top,values,detail);return card;}
+function stageCard(stage,index,onOpen){const kind=stage.kind.toLowerCase(),card=onOpen?button('',onOpen,'stage-card'):node('div',undefined,'stage-card');if(onOpen)card.setAttribute('aria-label',t('UI_LAB_EDIT_STAGE_FORMAT',index+1));const top=node('div',undefined,'stage-top');top.append(node('span',String(index+1),'stage-number stage-'+kind),node('strong',t(stage.kind==='Hold'?'UI_LAB_STAGE_CARD_HOLDING':'UI_LAB_STAGE_CARD_HEATING'),'stage-kind stage-'+kind),stageGlyph(kind));const values=node('div',undefined,'stage-values');values.append(node('strong',t('UI_LAB_VALUE_FORMAT_C',stage.target),'stage-temperature'));const detail=node('div',undefined,'stage-detail');detail.append(node('span',Number.isFinite(stage.minutes)?minutesText(stage.minutes):t('UI_LAB_VALUE_PENDING'),'stage-time'));if(stage.kind!=='Hold'&&stage.rateTenths)detail.append(node('span',t('UI_LAB_RATE_FORMAT_DECIMAL',decimalText(Math.abs(stage.rateTenths)/10)),'stage-rate'));card.append(top,values,detail);return card;}
 // Small segment sketch in the stage colour: rising ramp, flat hold or falling ramp.
 function stageGlyph(kind){const svg=graphElement('svg',{viewBox:'0 0 36 18',class:'stage-glyph stage-'+kind,'aria-hidden':'true'}),y=kind==='hold'?[9,9]:kind==='cooling'?[3,15]:[15,3];svg.append(graphElement('line',{x1:3,y1:y[0],x2:29,y2:y[1],stroke:'currentColor','stroke-width':2.5,'stroke-linecap':'round'}),graphElement('circle',{cx:31,cy:y[1],r:3,fill:'currentColor'}));return svg;}
 function renderProgramEditor(){checkRefresh();mountShell(t(programEditor.id===null?'UI_LAB_NEW_DRAFT':'UI_LAB_EDIT_PROGRAM'),[],null,()=>{});const c=$('content');c.replaceChildren();const draft=programEditor;
@@ -1741,7 +1745,7 @@ function renderRunRecord(c,bar){
  for(const [label,value] of [['UI_LAB_RUN_STARTED',runStarted(r)],['UI_LAB_RUN_OUTCOME',runOutcome(r)],['UI_LAB_RUN_ELAPSED',runDuration(r.elapsed)],['UI_LAB_RUN_RUNNING_TIME',runDuration(r.running)],['UI_LAB_RUN_PAUSED_TIME',runDuration(r.paused)],['UI_LAB_RUN_START_TEMPERATURE',t('UI_LAB_SETTINGS_REFERENCE_VALUE_FORMAT',tenthsText(r.start))],['UI_LAB_RUN_STATE',t('UI_LAB_RUN_STATE_CLOSED')]])facts.append(node('small',t(label)),node('span',value,'run-fact'));
  body.append(trace,facts);
 }
-function renderPrograms(){
+function renderPrograms(){checkRefresh();
  const title={library:'UI_LAB_PROGRAM_LIBRARY_TITLE',detail:'UI_LAB_PROGRAM_DETAIL_TITLE',stages:'UI_LAB_STAGES_TITLE',runs:'UI_LAB_RUN_HISTORY',run:'UI_LAB_RUN_HISTORY'}[programRoute];mountShell(t(title),[],null,()=>{});const c=$('content');c.replaceChildren();
  const p=programCatalogue[selectedProgram],bar=node('div',undefined,'program-toolbar');c.append(bar);
  if(programRoute==='runs'){renderRunHistory(c,bar);return;}
@@ -1757,10 +1761,10 @@ function renderPrograms(){
   const favourite=button(programFavourites.has(p.id)?'\u2605':'\u2606',()=>{programFavourites.has(p.id)?programFavourites.delete(p.id):programFavourites.add(p.id);render();},'icon-action'+(programFavourites.has(p.id)?' program-favourite':''));favourite.setAttribute('aria-label',t(programFavourites.has(p.id)?'UI_LAB_REMOVE_FAVOURITE':'UI_LAB_ADD_FAVOURITE'));favourite.title=favourite.getAttribute('aria-label');
   bar.append(favourite);
   const actions=node('div',undefined,'program-actions program-quarters');const startNow=button(controller.pending?'UI_LAB_REQUESTING':'UI_LAB_START_PROGRAM',()=>confirmStart(selectedProgram),'primary');startNow.disabled=!!controller.pending||!!demoRun||!!stageSession||p.stages.some(s=>!Number.isFinite(s.minutes)||s.minutes<=0);actions.append(startNow,button('UI_LAB_VIEW_STAGES',()=>{programRoute='stages';programStagePage=0;render();}),button('UI_LAB_EDIT_PROGRAM',()=>openProgramEditor(selectedProgram),'edit-action'),button('UI_LAB_DELETE_DRAFT',()=>confirmAction('UI_LAB_CONFIRM_DELETE',t('UI_LAB_DELETE_PROGRAM_DETAIL_FORMAT',p.name),'UI_LAB_DELETE_DRAFT',()=>deleteProgram(p.id)),'danger'));c.append(actions);
-  const columns=node('div',undefined,'program-detail-columns program-quarters');programGraph(columns,p);const facts=node('div',undefined,'program-facts');appendProgramFacts(facts,p);columns.append(facts);c.append(columns);
+  const columns=node('div',undefined,'program-detail-columns program-quarters');const planned=plannedProgram(p);if(planned.stages.some(s=>!Number.isFinite(s.minutes)))columns.append(node('div',checkNote(false).text,'device-empty program-checking'));else programGraph(columns,planned);const facts=node('div',undefined,'program-facts');appendProgramFacts(facts,p);columns.append(facts);c.append(columns);
  }else{
   const editStages=button('UI_LAB_EDIT_PROGRAM',()=>openProgramEditor(selectedProgram),'edit-action');editStages.setAttribute('aria-label',t('UI_LAB_EDIT_PROGRAM'));editStages.title=t('UI_LAB_EDIT_PROGRAM');bar.append(button('UI_LAB_BACK',()=>{programRoute='detail';render();}),editStages);const pages=Math.max(1,Math.ceil(p.stages.length/9));programStagePage=Math.min(programStagePage,pages-1);programPager(bar,programStagePage,pages,v=>{programStagePage=v;render();});
-  const grid=node('div',undefined,'stage-grid');for(let i=programStagePage*9;i<Math.min(p.stages.length,programStagePage*9+9);i++){grid.append(stageCard(p.stages[i],i));}c.append(grid);
+  const grid=node('div',undefined,'stage-grid');for(let i=programStagePage*9;i<Math.min(p.stages.length,programStagePage*9+9);i++){grid.append(stageCard(plannedProgram(p).stages[i],i));}c.append(grid);
  }
 }
 $('nav-programs').onclick=()=>switchMain('programs');
