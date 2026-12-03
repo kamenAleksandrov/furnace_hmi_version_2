@@ -17,8 +17,8 @@ extern "C" {
  * shows it; codes and units as received.
  */
 
-/** Subsystems in one HEALTH report (controller interface: at most 10). */
-#define FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS 10U
+/** Subsystems in one HEALTH report (controller interface: at most 16). */
+#define FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS 16U /* 16 since wire 0.18 (furnace WI-J12) */
 /** The controller's persistent logs: CRITICAL 1, GENERAL 2, AUDIT 3. */
 #define FURNACE_HMI_CONTROLLER_HISTORY_LOGS 3U
 /** The newest entries read from each log; provisional HMI value (plan, M21-7c). */

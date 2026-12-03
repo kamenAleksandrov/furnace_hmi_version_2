@@ -748,7 +748,7 @@ ZTEST(controller_workflows, test_e_device_log_and_health)
         zassert_true(c.status_known && c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT, "no current status");
         zassert_true(c.measurement_state >= 1U && c.measurement_state <= 6U, "measurement %u is not a SENS-08 state",
                      c.measurement_state);
-        zassert_true(c.protocol_known && c.protocol_major == 0U && c.protocol_minor == 17U, "protocol %u.%u",
+        zassert_true(c.protocol_known && c.protocol_major == 0U && c.protocol_minor == 18U, "protocol %u.%u",
                      c.protocol_major, c.protocol_minor);
         zassert_true(c.storage == 1U && c.log_persistent, "the simulated store: storage %u, logs %u", c.storage,
                      c.log_persistent ? 1U : 0U);

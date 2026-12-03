@@ -7881,7 +7881,14 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
 #define SIMULATED_STORAGE_OK 1U
 #define SIMULATED_STORE_READY 3U
 #define SIMULATED_PROTOCOL_MAJOR 0U
-#define SIMULATED_PROTOCOL_MINOR 17U
+#define SIMULATED_PROTOCOL_MINOR 18U
+/* Wire 0.18 (furnace WI-J12): the controller reports fourteen subsystems. */
+#define SIMULATED_SUBSYSTEMS 14U
+#define SIMULATED_SENSORS_VALID 0x2U /* aggregate VALID */
+/* A sensor fault: too few channels (5), channel 0 faulted, the measurement lost since the start. */
+#define SIMULATED_SENSORS_FAULTED (0x5U | (0x1U << 8) | (0x1U << 26))
+#define SIMULATED_FAN_OUTPUT 0x4U /* the platform drives a fan output */
+#define SIMULATED_FAN_ON 0x1U
 
 static bool simulated_run_start(uint8_t type)
 {
@@ -8034,8 +8041,8 @@ static void simulate_health(furnace_hmi_operator_screens_t *explorer)
                                                                                      : FURNACE_HMI_HEALTH_UNKNOWN;
     health->uptime_ms = SIMULATED_UPTIME_MS;
     health->boot_count = SIMULATED_BOOT;
-    health->subsystem_count = FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS;
-    for (uint8_t index = 0U; index < FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS; ++index) {
+    health->subsystem_count = SIMULATED_SUBSYSTEMS;
+    for (uint8_t index = 0U; index < SIMULATED_SUBSYSTEMS; ++index) {
         health->subsystems[index].subsystem = (uint8_t)(index + 1U);
         health->subsystems[index].state = index == 2U ? FURNACE_HMI_HEALTH_UNKNOWN : FURNACE_HMI_HEALTH_OK;
     }
@@ -8045,6 +8052,20 @@ static void simulate_health(furnace_hmi_operator_screens_t *explorer)
         health->subsystems[index].detail = index == 2U ? 0U : SIMULATED_THREAD_FLAGS;
     }
     health->subsystems[7].detail = SIMULATED_CONFIGURATION_DETAIL;
+    /* WI-J12: the sensor channels as the measurement; the outputs, the fan and the watchdog are never
+     * proven (no feedback, no watchdog yet), so UNKNOWN. */
+    const bool sensor_fault = state != NULL && state->fault_kind == FURNACE_HMI_FAULT_KIND_SENSOR;
+    health->subsystems[10].state = sensor_fault ? FURNACE_HMI_HEALTH_FAULT : FURNACE_HMI_HEALTH_OK;
+    health->subsystems[10].detail = sensor_fault ? SIMULATED_SENSORS_FAULTED : SIMULATED_SENSORS_VALID;
+    for (uint8_t index = 11U; index < SIMULATED_SUBSYSTEMS; ++index) {
+        health->subsystems[index].state = FURNACE_HMI_HEALTH_UNKNOWN;
+    }
+    health->subsystems[12].detail =
+        SIMULATED_FAN_OUTPUT |
+        (state != NULL && state->fan_running.validity != FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE &&
+                 state->fan_running.value
+             ? SIMULATED_FAN_ON
+             : 0U);
     if (state != NULL && state->faults_known) {
         health->faults_active = state->fault_count;
     }
@@ -8204,7 +8225,7 @@ static operator_status_t health_status(uint8_t state)
 static const furnace_hmi_ui_string_id_t health_section_names[OPERATOR_HEALTH_SECTIONS] = {
     FURNACE_HMI_UI_STRING_HEALTH_SECTION_1, FURNACE_HMI_UI_STRING_HEALTH_SECTION_2,
     FURNACE_HMI_UI_STRING_HEALTH_SECTION_3, FURNACE_HMI_UI_STRING_HEALTH_SECTION_4,
-    FURNACE_HMI_UI_STRING_HEALTH_SECTION_5,
+    FURNACE_HMI_UI_STRING_HEALTH_SECTION_5, FURNACE_HMI_UI_STRING_HEALTH_SECTION_6,
 };
 
 static operator_health_inputs_t health_inputs(const furnace_hmi_operator_screens_t *explorer)

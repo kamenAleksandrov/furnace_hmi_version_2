@@ -1196,7 +1196,7 @@ static void io_msg_health(struct wire_io *io, struct furnace_wire_health *m)
 	io_u8(io, &m->overall);
 	io_bool(io, &m->reset_cause_known);
 	io_u32(io, &m->reset_cause);
-	io_count(io, &m->subsystems_count, 10U);
+	io_count(io, &m->subsystems_count, 16U);
 	for (uint8_t i = 0U; (i < m->subsystems_count) && !io->failed; i++) {
 		io_health_subsystem(io, &m->subsystems[i]);
 	}

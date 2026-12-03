@@ -908,7 +908,7 @@ struct furnace_wire_health {
 	bool reset_cause_known;
 	uint32_t reset_cause;
 	uint8_t subsystems_count;
-	struct furnace_wire_health_subsystem subsystems[10U];
+	struct furnace_wire_health_subsystem subsystems[16U]; /* 16 since 0.18 (WI-J12) */
 	uint8_t faults_active;
 	uint8_t faults_latched;
 	uint8_t faults_unacknowledged;

@@ -100,6 +100,11 @@ There are no accounts or authorization tiers.
   - Communication shows this display's connection, protocol and link errors apart from the controller's link subsystem; they are never merged.
   - Storage & recording adds the fault record store (`store_readiness`) and the recording streams.
   - Maintenance shows service hours and controller starts; the service interval is said not to be reported.
+- **Wire 0.18 subsystems as built (furnace WI-J12-a, 2026-12-03, draft):**
+  - HEALTH carries up to 16 subsystems; the controller adds `SENSORS` 11, `ACTUATOR` 12, `FAN` 13 and `WATCHDOG` 14.
+  - Sensors gains the "Sensor channels" part (the chamber state, faulted channels by the controller's numbers, excluded channels, a supervisor trip, aged or lost since the start). Its card stays the measurement unless the sensor channels are worse; then it names them, so a trip under a qualified measurement is never shown as fine.
+  - A sixth card, **Outputs**, takes the grid's free place: "Heater outputs" (commanded SSR and contactor, a write failure, contactor closes) and "Fan" (command, a Stop's force, failed writes). Without feedback both are UNKNOWN and say "no feedback". Placement is the agent's default, open to the owner.
+  - Runtime's "Reset cause" fact becomes the "Watchdog and reset" part (no watchdog yet, the reset cause, unusual when the controller says so), so Runtime keeps eight rows.
 - **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences

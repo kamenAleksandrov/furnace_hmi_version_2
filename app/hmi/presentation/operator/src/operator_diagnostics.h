@@ -84,19 +84,23 @@ void operator_subsystem_detail(const furnace_hmi_controller_subsystem_t *subsyst
 
 /* ---- WI-H13-c2: the health dashboard ------------------------------------------------------- */
 
-/* The dashboard's sections, in the owner's order (2026-12-01). */
+/*
+ * The dashboard's sections, in the owner's order (2026-12-01); Outputs (the heater outputs and
+ * the fan, wire 0.18, furnace WI-J12) takes the grid's free sixth place.
+ */
 typedef enum {
     OPERATOR_HEALTH_SENSORS = 0,
     OPERATOR_HEALTH_RUNTIME,
     OPERATOR_HEALTH_COMMUNICATION,
     OPERATOR_HEALTH_STORAGE,
     OPERATOR_HEALTH_MAINTENANCE,
+    OPERATOR_HEALTH_OUTPUTS,
     OPERATOR_HEALTH_SECTIONS,
 } operator_health_section_t;
 
 /* A row or a section without a health state: a fact. */
 #define OPERATOR_HEALTH_FACT 0xFFU
-/* The most rows one section has (Runtime: six parts, the uptime and the reset cause). */
+/* The most rows one section has (Runtime: seven parts, the watchdog with the reset cause, and the uptime). */
 #define OPERATOR_HEALTH_ROWS 8U
 
 /* What the dashboard is built from; every pointer but health may be NULL (then "not known"). */

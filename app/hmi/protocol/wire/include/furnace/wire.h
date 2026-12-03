@@ -20,7 +20,7 @@
 #include <stdint.h>
 
 #define FURNACE_WIRE_PROTO_MAJOR 0U
-#define FURNACE_WIRE_PROTO_MINOR 17U
+#define FURNACE_WIRE_PROTO_MINOR 18U
 
 /* The controller session identity (§4.6). */
 #define FURNACE_WIRE_SESSION_ID_SIZE 16U
