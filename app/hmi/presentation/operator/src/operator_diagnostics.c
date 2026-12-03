@@ -28,6 +28,14 @@
 #define EVENT_BOOT 30U
 #define EVENT_CONFIGURATION 31U
 #define EVENT_COUNTER_WRITE_FAILED 32U
+/* Furnace WI-J12-c: repeat summaries, storage write classes, a log's lost entries. */
+#define EVENT_REPEATS 3U
+#define EVENT_STORAGE_WRITE 34U
+#define EVENT_LOG_ENTRIES_LOST 35U
+#define STORE_CLASSES 9U /* furnace enum furnace_app_store_class */
+#define LOG_CRITICAL_RECORD 5U /* a log is named by its first record (furnace app_runtime.h) */
+#define LOG_GENERAL_RECORD 9U
+#define LOG_AUDIT_RECORD 13U
 
 #define RUN_CODES 39U
 #define FAULT_TRANSITIONS 11U /* 10, 11: a Continue's cover (WI-F03) */
@@ -203,9 +211,86 @@ static void config_text(const furnace_hmi_controller_history_entry_t *e, char *b
     }
 }
 
+/* A storage write class's name: "settings", "general log", ... or "storage <n>". */
+static const char *store_class_text(uint32_t cls, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t classes[STORE_CLASSES] = {
+        FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_1, FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_2,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_3, FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_4,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_5, FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_6,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_7, FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_8,
+        FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_9,
+    };
+
+    if (cls >= 1U && cls <= STORE_CLASSES) {
+        return text_of(classes[cls - 1U]);
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_FORMAT), (unsigned int)cls);
+    return buffer;
+}
+
+/* The log a LOG_ENTRIES_LOST entry names by its first record, as a storage class. */
+static uint32_t log_class(uint32_t first_record)
+{
+    switch (first_record) {
+    case LOG_CRITICAL_RECORD:
+        return 7U;
+    case LOG_GENERAL_RECORD:
+        return 8U;
+    case LOG_AUDIT_RECORD:
+        return 9U;
+    default:
+        return first_record + 100U; /* unknown: "storage <n>" */
+    }
+}
+
+/* A repeat summary: "<source>: <n> more changes" (furnace ADR-0011 amendment, WI-J12-c). */
+static void repeats_text(const furnace_hmi_controller_history_entry_t *e, char *buffer, size_t capacity)
+{
+    char source[96];
+    char part[48];
+    const uint32_t counted = param(e, 0U);
+    const uint32_t from = param(e, 1U);
+
+    switch (counted) {
+    case EVENT_SENSOR_CHANNEL:
+        (void)snprintf(source, sizeof(source), text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSOR_FORMAT),
+                       (unsigned int)from);
+        break;
+    case EVENT_LINK:
+        (void)snprintf(source, sizeof(source), "%s", text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_LINK));
+        break;
+    case EVENT_SENSING_STATE:
+        (void)snprintf(source, sizeof(source), "%s", text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSING));
+        break;
+    case EVENT_MEASUREMENT_STATE:
+        (void)snprintf(source, sizeof(source), "%s", text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_MEASUREMENT));
+        break;
+    case EVENT_STORAGE_WRITE:
+        (void)snprintf(source, sizeof(source), text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_STORAGE_FORMAT),
+                       store_class_text(from, part, sizeof(part)));
+        break;
+    case EVENT_FAULT: { /* the source: fault ID in the low 16 bits */
+        char name[64];
+
+        (void)snprintf(source, sizeof(source), "%s",
+                       operator_fault_title((uint8_t)(from & 0xFFFFU), name, sizeof(name)));
+        break;
+    }
+    default:
+        (void)snprintf(source, sizeof(source), text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_EVENT_FORMAT),
+                       (unsigned int)counted);
+        break;
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT), source,
+                   (unsigned int)param(e, 2U));
+}
+
 void operator_history_text(const furnace_hmi_controller_history_entry_t *e, char *buffer,
                            size_t capacity)
 {
+    char part[48];
+
     static const furnace_hmi_ui_string_id_t measurement[MEASUREMENT_STATES] = {
         FURNACE_HMI_UI_STRING_CTRL_LOG_MEASUREMENT_1, FURNACE_HMI_UI_STRING_CTRL_LOG_MEASUREMENT_2,
         FURNACE_HMI_UI_STRING_CTRL_LOG_MEASUREMENT_3, FURNACE_HMI_UI_STRING_CTRL_LOG_MEASUREMENT_4,
@@ -274,6 +359,19 @@ void operator_history_text(const furnace_hmi_controller_history_entry_t *e, char
     case EVENT_COUNTER_WRITE_FAILED:
         (void)snprintf(buffer, capacity, "%s",
                        text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_COUNTER_WRITE_FAILED));
+        return;
+    case EVENT_REPEATS:
+        repeats_text(e, buffer, capacity);
+        return;
+    case EVENT_STORAGE_WRITE:
+        (void)snprintf(buffer, capacity,
+                       text_of(param(e, 1U) != 0U ? FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_FAILING_FORMAT
+                                                  : FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_OK_FORMAT),
+                       store_class_text(param(e, 0U), part, sizeof(part)));
+        return;
+    case EVENT_LOG_ENTRIES_LOST:
+        (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_LOG_LOST_FORMAT),
+                       (unsigned int)param(e, 1U), store_class_text(log_class(param(e, 0U)), part, sizeof(part)));
         return;
     default: {
         char severity[32];
