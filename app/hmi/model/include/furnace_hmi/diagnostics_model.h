@@ -17,8 +17,8 @@ extern "C" {
  * shows it; codes and units as received.
  */
 
-/** Subsystems in one HEALTH report (controller interface: at most 10). */
-#define FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS 10U
+/** Subsystems in one HEALTH report (controller interface: at most 16). */
+#define FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS 16U /* 16 since wire 0.18 (furnace WI-J12) */
 /** The controller's persistent logs: CRITICAL 1, GENERAL 2, AUDIT 3. */
 #define FURNACE_HMI_CONTROLLER_HISTORY_LOGS 3U
 /** The newest entries read from each log; provisional HMI value (plan, M21-7c). */
@@ -150,12 +150,18 @@ typedef struct {
 
 /* ---- recording settings (WI-H13; controller interface "Recording configuration") ---------- */
 
-/** Streams one DIAG_CONFIG holds at most (controller interface). */
-#define FURNACE_HMI_CONTROLLER_RECORDING_STREAMS 4U
+/** Streams one DIAG_CONFIG holds at most (controller interface; 8 since the wire 0.18 amendment). */
+#define FURNACE_HMI_CONTROLLER_RECORDING_STREAMS 8U
 /** The controller's streams: the event stream is always on and never adjustable. */
 #define FURNACE_HMI_RECORDING_STREAM_EVENTS 0U
 #define FURNACE_HMI_RECORDING_STREAM_TRACE 1U
 #define FURNACE_HMI_RECORDING_STREAM_HEALTH 2U
+/* Furnace WI-J12-b (DIAG-08): the grouped telemetry streams. */
+#define FURNACE_HMI_RECORDING_STREAM_TEMPERATURES 3U
+#define FURNACE_HMI_RECORDING_STREAM_OUTPUTS 4U
+#define FURNACE_HMI_RECORDING_STREAM_PROGRESS 5U
+#define FURNACE_HMI_RECORDING_STREAM_LINK_STATS 6U
+#define FURNACE_HMI_RECORDING_STREAM_RUNTIME_STATS 7U
 
 /** One telemetry stream's recording in effect and its engineering bounds, as received. */
 typedef struct {

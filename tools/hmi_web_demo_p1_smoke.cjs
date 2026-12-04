@@ -397,7 +397,9 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('[...document.querySelectorAll(\'.program-fact-row .program-fact span\')].map(x=>x.textContent).join(\'|\')'), 'Stages|Max. °C');
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'View stages\').click()');
     assert.strictEqual(await evaluate('document.querySelector(\'.stage-card .stage-meta\')'), null);
-    assert.match(await evaluate('document.querySelector(\'.stage-card\').textContent'), /1[\\s\\S]*Heating[\\s\\S]*40 °C[\\s\\S]*50 min/i);
+    // WI-A06 slice 3: the Heating duration is the controller's plan (40 C from 23.0 C at 0.3 C/min), not the stored 50 min.
+    await sleep(300);
+    assert.match(await evaluate('document.querySelector(\'.stage-card\').textContent'), /1[\\s\\S]*Heating[\\s\\S]*40 °C[\\s\\S]*57 min/i);
     await evaluate('programRoute=\'library\';render()');
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'New program\').click()');
     assert.strictEqual(await evaluate('mainPage'), 'program-editor');
@@ -463,15 +465,18 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('logKind=null;logFilter="alarms";devicePage=0;render();[...document.querySelectorAll(".log-row")].find(r=>/: active$/.test(r.textContent)).click()');
     assert.strictEqual(await evaluate('/^Source [0-9]+, class: (critical, latched|recoverable)[\\n]Consequence: heating stopped[\\n]Recorded value: 0[\\n]Now: not a current fault[\\n][\\n]/.test(document.getElementById("message-text").textContent)'), true);
     await evaluate('document.getElementById("message").close();logFilter="all";devicePage=0;render()');
-    // Health (M21-7c, WI-H13-c2): a dashboard of five sections as the controller reports it; the health thread is
-    // unknown, so the whole and Runtime are too, and Runtime names it.
+    // Health (M21-7c, WI-H13-c2): a dashboard of six sections as the controller reports it (Outputs since wire 0.18,
+    // furnace WI-J12); the health thread and the watchdog are unknown, so the whole and Runtime are too.
     await evaluate('deviceTab=\'health\';render()');
-    assert.strictEqual(await evaluate('(()=>{const c=document.getElementById("content"),cards=[...c.querySelectorAll(".health-sections .card")];return c.querySelector("h2").textContent+"|"+cards.length+"|"+(c.scrollHeight<=c.clientHeight)})()'), 'Controller health: Unknown|5|true');
-    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .health-sections .card")].map(c=>c.textContent).join("|")'), 'SensorsQualifiedMeasured temperature: 24 °CMeasurement faults: None current|RuntimeUnknownHealth thread: UnknownRunning for: 3 h 25 min|CommunicationOKLink, controller side: OKThis display: Connected, protocol 0.17|Storage & recordingOKEvery part OKTemperature trace: Every 30 s|MaintenanceService hours: 128 hController starts: 42');
+    assert.strictEqual(await evaluate('(()=>{const c=document.getElementById("content"),cards=[...c.querySelectorAll(".health-sections .card")];return c.querySelector("h2").textContent+"|"+cards.length+"|"+(c.scrollHeight<=c.clientHeight)})()'), 'Controller health: Unknown|6|true');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .health-sections .card")].map(c=>c.textContent).join("|")'), 'SensorsQualifiedMeasured temperature: 24 °CMeasurement faults: None current|RuntimeUnknownHealth thread: Unknown (+1 more)Running for: 3 h 25 min|CommunicationOKLink, controller side: OKThis display: Connected, protocol 0.18|Storage & recordingOKEvery part OKTemperature trace: Every 30 s|MaintenanceService hours: 128 hController starts: 42|OutputsUnknownHeater outputs: Unknown (+1 more)');
     // A section: its parts with their decoded details; Back returns; a stale section still fits with its note.
     await evaluate('[...document.querySelectorAll("#content .health-sections .card")][1].click()');
-    assert.strictEqual(await evaluate('(()=>{const c=document.getElementById("content"),rows=[...c.querySelectorAll(".health-row")];return c.querySelector("h2").textContent+"|"+rows.length+"|"+rows[2].textContent+"|"+rows[5].textContent+"|"+rows[7].textContent+"|"+(c.scrollHeight<=c.clientHeight)})()'), 'Runtime: Unknown|8|Health threadUnknownLiveness not judged, stack not measured|ConfigurationOKConfiguration valid, settings stored|Reset causeNot known|true');
-    assert.strictEqual(await evaluate('(()=>{demoFixtures.device="stale";render();const c=document.getElementById("content"),ok=/Last reported/.test(c.querySelector(".device-toolbar").textContent)&&c.scrollHeight<=c.clientHeight&&[...c.querySelectorAll(".health-row")].every(r=>r.dataset.tone==="neutral"||r.dataset.tone==="flat");demoFixtures.device="current";[...c.querySelectorAll("button")].find(b=>b.textContent==="Back").click();return ok+"|"+document.querySelectorAll("#content .health-sections .card").length})()'), 'true|5');
+    assert.strictEqual(await evaluate('(()=>{const c=document.getElementById("content"),rows=[...c.querySelectorAll(".health-row")];return c.querySelector("h2").textContent+"|"+rows.length+"|"+rows[2].textContent+"|"+rows[5].textContent+"|"+rows[6].textContent+"|"+(c.scrollHeight<=c.clientHeight)})()'), 'Runtime: Unknown|8|Health threadUnknownLiveness not judged, stack not measured|ConfigurationOKConfiguration valid, settings stored|Watchdog and resetUnknownNo watchdog yet, reset cause not known|true');
+    assert.strictEqual(await evaluate('(()=>{demoFixtures.device="stale";render();const c=document.getElementById("content"),ok=/Last reported/.test(c.querySelector(".device-toolbar").textContent)&&c.scrollHeight<=c.clientHeight&&[...c.querySelectorAll(".health-row")].every(r=>r.dataset.tone==="neutral"||r.dataset.tone==="flat");demoFixtures.device="current";[...c.querySelectorAll("button")].find(b=>b.textContent==="Back").click();return ok+"|"+document.querySelectorAll("#content .health-sections .card").length})()'), 'true|6');
+    // Outputs (wire 0.18): the commanded heater outputs and fan, never proven without feedback.
+    await evaluate('[...document.querySelectorAll("#content .health-sections .card")][5].click()');
+    assert.strictEqual(await evaluate('(()=>{const rows=[...document.querySelectorAll("#content .health-row")].map(r=>r.textContent).join("|");[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Back").click();return rows.replace(demoRun?"Commanded on":"Commanded off","Commanded fan")})()'), 'Heater outputsUnknownCommanded: SSR off, contactor off, 0 contactor closes, no feedback|FanUnknownCommanded fan, no feedback');
     await evaluate('[...document.querySelectorAll("#content .health-sections .card")][3].click()');
     assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .health-row")].map(r=>r.textContent).join("|")'), 'StorageOKNo problem reported|RecorderOK0 records lost|Event logOK0 records lost to the logs|Fault record storeReady|Temperature traceEvery 30 s|Health snapshotsEvery 60 s');
     await evaluate('chooseDevice(\'log\')');
@@ -490,6 +495,13 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card")].map(c => c.tagName + (c.querySelector(".card-tag") ? "+set" : "")).join("|")'), 'BUTTON+set|BUTTON|DIV|DIV|DIV');
     assert.strictEqual(await evaluate('document.querySelector("#content .card.span-2 .card-caption").textContent + "|" + document.querySelectorAll("#content .card-caption")[2].textContent'), 'Allowed: 1 s to 10 min.|Set by engineering; shown only.');
     assert.strictEqual(await evaluate('document.getElementById("content").scrollHeight <= document.getElementById("content").clientHeight + 1'), true);
+    // Furnace WI-J12-b: seven streams, two per page; the pager beside the event log; later pages fit too.
+    assert.strictEqual(await evaluate('document.querySelector("#content .recording-pager .pager-label").textContent'), '1 / 4');
+    await evaluate('recordingPage=1;render()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card-label")].map(e => e.textContent).join("|") + "|" + (document.getElementById("content").scrollHeight <= document.getElementById("content").clientHeight + 1)'), 'Sensor temperaturesSet|Recording|Heater and fan outputsSet|Recording|Event log|true');
+    await evaluate('recordingPage=3;render()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card-value")].map(e => e.textContent).join("|")'), 'Every 1 min|Off|Always on');
+    await evaluate('recordingPage=0;render()');
     await evaluate('document.querySelectorAll("#content button.card")[1].click()');
     assert.strictEqual(await evaluate('demoRecording[0].enabled + "|" + document.querySelectorAll("#content .card-value")[1].textContent + "|" + document.querySelector("#content .card.span-2 .card-caption").textContent'), 'false|Off|Applied by the controller.');
     await evaluate('document.querySelector("#content .card.span-2").click()');
@@ -577,6 +589,19 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('(() => { setManualValue("target", 190); const high = manualDraft.target; setManualValue("target", 5); const low = manualDraft.target; setManualValue("rate", 9); const fast = manualDraft.rate; setManualValue("rate", 0); const slow = manualDraft.rate; manualDraft = {target: 121, rate: 1.9}; return [high, low, fast, slow].join("|"); })()'), '180|20|3|0.1');
     await evaluate('cancelProgramEditor()');
     assert.strictEqual(await evaluate('mainPage + "|" + programEditor'), 'programs|null');
+    // WI-A06 slice 3 (owner 2026-12-03): a stored program's Heating durations and graph come from the controller's check when
+    // it opens, "Checking with the controller…" until the answer; the minutes stored with the demo program are never shown.
+    await evaluate('mainPage="programs";programRoute="detail";selectedProgram=0;render()');
+    assert.strictEqual(await evaluate('document.querySelector("#content .program-checking")?.textContent'), 'Checking with the controller…');
+    await sleep(300);
+    assert.strictEqual(await evaluate('!!document.querySelector("#content .program-checking")+"|"+!!document.querySelector("#content .program-graph")'), 'false|true');
+    await evaluate('programRoute="stages";programStagePage=0;render()');
+    const storedTimes = await evaluate('programCatalogue[0].stages.slice(0,9).map(s=>minutesText(s.minutes)).join("|")');
+    const plannedTimes = await evaluate(`(()=>{const p=programCatalogue[0],a=programCheck.answer;return p.stages.slice(0,9).map((s,i)=>s.kind==='Hold'?minutesText(s.minutes):minutesText(Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60))).join('|');})()`);
+    assert.notStrictEqual(plannedTimes, storedTimes);
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .stage-time")].map(e=>e.textContent).join("|")'), plannedTimes);
+    await evaluate('programRoute="library";render()');
+
     // WI-A06 slice 2 (owner 2026-12-02): the editors show the controller's answer to the draft; they compute no program
     // rules or Heating durations themselves.
     assert.strictEqual(await evaluate('[typeof curingEstimateSeconds, typeof stageRuleProblem, typeof stageRuleText, typeof reflowStages, typeof stageStarts].join("|")'),

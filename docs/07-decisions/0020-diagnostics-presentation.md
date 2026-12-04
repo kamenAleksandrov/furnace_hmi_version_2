@@ -100,6 +100,13 @@ There are no accounts or authorization tiers.
   - Communication shows this display's connection, protocol and link errors apart from the controller's link subsystem; they are never merged.
   - Storage & recording adds the fault record store (`store_readiness`) and the recording streams.
   - Maintenance shows service hours and controller starts; the service interval is said not to be reported.
+- **Wire 0.18 subsystems as built (furnace WI-J12-a, 2026-12-03, draft):**
+  - HEALTH carries up to 16 subsystems; the controller adds `SENSORS` 11, `ACTUATOR` 12, `FAN` 13 and `WATCHDOG` 14.
+  - Sensors gains the "Sensor channels" part (the chamber state, faulted channels by the controller's numbers, excluded channels, a supervisor trip, aged or lost since the start). Its card stays the measurement unless the sensor channels are worse; then it names them, so a trip under a qualified measurement is never shown as fine.
+  - A sixth card, **Outputs**, takes the grid's free place: "Heater outputs" (commanded SSR and contactor, a write failure, contactor closes) and "Fan" (command, a Stop's force, failed writes). Without feedback both are UNKNOWN and say "no feedback". Placement is the agent's default, open to the owner.
+  - Runtime's "Reset cause" fact becomes the "Watchdog and reset" part (no watchdog yet, the reset cause, unusual when the controller says so), so Runtime keeps eight rows.
+- **Seven recording streams as built (furnace WI-J12-b, wire 0.18 amendment, 2026-12-03, draft):** `DIAG_CONFIG` carries up to 8 streams. Settings > Recording names the furnace's grouped DIAG-08 streams (Sensor temperatures, Heater and fan outputs, Run progress, Link statistics, Runtime statistics) after the trace and health snapshots, two per page with the same three-row layout, the event log's row below them and a pager beside it when there is more than one page. Page size and names are the agent's default, open to the owner.
+- **Robustness records in the Device log (furnace WI-J12-c, 2026-12-03, draft; no wire change):** the controller summarizes a flapping source in one record per window (event 3, furnace ADR-0011 amendment) and records a storage write class that fails or works again (34) and a log's lost entries (35). The Device log names them: "<source>: <n> more changes" (a sensor channel, the operator display link, sensing, measurement, saving a class, or the fault's title), "Saving <class> failed" / "works again", "<n> entries of the <log> lost". They are filtered like any entry (alarms by category and severity). Texts are the agent's default, open to the owner.
 - **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences

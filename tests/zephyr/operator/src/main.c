@@ -420,17 +420,18 @@ ZTEST(furnace_hmi_operator, test_the_controller_library_for_the_screens)
                  "identity and the UTF-8 name");
     zassert_true(!p->damaged && !p->inexact && p->stage_count == 2U);
     zassert_true(p->stages[0].kind == FURNACE_HMI_OPERATOR_STAGE_HEATING && p->stages[0].target_c == 85 &&
-                     p->stages[0].rate_tenths_c_per_minute == 15 && p->stages[0].minutes == 42,
-                 "Heating in whole degrees, its minutes from the planning reference");
+                     p->stages[0].rate_tenths_c_per_minute == 15 && p->stages[0].minutes == 0,
+                 "Heating in whole degrees; its minutes are the controller's check, never derived here "
+                 "(WI-A06 slice 3)");
     zassert_true(p->stages[1].kind == FURNACE_HMI_OPERATOR_STAGE_HOLD && p->stages[1].target_c == 85 &&
                      p->stages[1].minutes == 30 && p->stages[1].rate_tenths_c_per_minute == 0,
                  "Hold at the previous target");
     zassert_true(out.programs[1].inexact && out.programs[1].stages[0].target_c == 86,
                  "85.5 C is shown rounded and marked inexact");
     zassert_true(out.programs[2].damaged && !out.programs[2].inexact && out.programs[2].stage_count == 0U);
-    /* Without a reference no start is assumed: the first ramp takes no time (PROG-14). */
+    /* Without a reference nothing is estimated here either (PROG-14). */
     furnace_hmi_operator_library_from_controller(&in, &limits_a, &no_reference, &out);
-    zassert_true(out.programs[0].stages[0].minutes == 1 && !out.programs[0].inexact,
+    zassert_true(out.programs[0].stages[0].minutes == 0 && !out.programs[0].inexact,
                  "no reference: the first ramp is not estimated");
 
     /* Outside the controller's limits: a rate of 0, over 3.0 C/min, over 180 C, below 20 C, a Hold of 0 min. */
