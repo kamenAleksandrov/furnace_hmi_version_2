@@ -162,6 +162,11 @@ async function workflows({evaluate, waitFor, exceptions}) {
                      'the run does not go on after Continue');
   await evaluate('stopScenario();resetDemoState();render()');
 
+  // W6b A recurring quality fault under a Continue's cover (furnace WI-F03, SD-04): known parity gap (WI-H07,
+  // 2026-12-03). The demo simulates no cover budget, so it neither releases nor counts repeats as the controller
+  // does; the LVGL screens run it against the controller (tests/zephyr/operator_workflows test_4b). The demo shows
+  // the Faults dialog's cover text only from its fixed sample entry. Not checked here.
+
   // W7 Faults: a sensor fault, its alert, the Faults dialog, Stop, then the faults answered from Home.
   step('W7 sensor fault');
   await evaluate("playScenario('sensor-fault')");

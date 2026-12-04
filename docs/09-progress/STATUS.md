@@ -1,5 +1,10 @@
 # Project status
 
+**Fact (2026-12-03, furnace WI-H07: a recurring quality fault under a Continue's cover, draft):** the operator workflows gain `test_4b_quality_recurrence_under_cover` (W6b): a LAG Continued, then three repeats released by the cover without a decision and counted in `STATUS`, the Faults dialog's cover count, and the repeat after the budget asking again (the link simulation's fixture budget of 3). It runs before the protective trip of test_7, which stays latched for the rest of the suite. Against firmware `link_pty` at main `2f6c9de`: operator 9/9. Twister native_sim 46/46.
+- **Finding (HMI-COVER-FAULT-LIST, undecided):** a clear or repeat under a cover is no fault event, so the client's fault list is not refreshed: the Faults dialog shows the covered fault active after it cleared until the next event. The workflow therefore waits a fixed 8 s for the lag to clear instead of reading the fault list.
+- **Web demo:** no cover budget is simulated; recorded as a parity gap in `hmi_web_demo_workflows.cjs` (as W8).
+- **Not test-first:** the workflow tests behavior that already existed; it was not run red.
+
 **Fact (2026-12-03, furnace WI-H11 coverage audit, draft):** [RELEASE_COVERAGE_AUDIT.md](../06-testing/RELEASE_COVERAGE_AUDIT.md) reviews 137 rows (requirements, protocol requirements, backlog rows, workflows) at `b24d87d`: 48 covered, 67 partial, 16 missing, 2 document only, 4 deferred. Main gaps: no live Hold presentation (REQ-FUN-024, contrary to the WI-H03 notes), live run readings and degraded mode not presented, Start safeguards untested; decisions needed on COOL in the editor, run reuse, the service period, Light and HMI health supervision. TRACEABILITY.md has stale cells (listed). An agent did the sweep; the main citations were checked by hand. No code change.
 
 **Fact (2026-12-03, furnace WI-A06 editing helpers, slice 3, draft):** a stored program's Heating durations and graph come from the controller's check when it opens (owner 2026-12-03, HMI-A06-STORED-PREVIEW: check on opening). From `main`; no wire change.

@@ -832,6 +832,71 @@ ZTEST(operator_workflows, test_4_quality_decision_and_continue)
     answer_faults(0U, 0U);
 }
 
+/*
+ * ---- W6b A recurring quality fault under a Continue's cover (furnace WI-F03, RUN-16, SD-04) ----
+ *
+ * After a Continue the same fault's repeats are released without a new decision, counted, until
+ * the cover's budget is used up; the next repeat asks again. The link simulation's fixture
+ * policy covers 3 repeats (furnace sim/link, cover_repeat_limit). Owner 2026-11-30: the counts
+ * are in the Faults dialog.
+ */
+#define COVER_REPEATS 3U
+
+static uint32_t covered_before;
+
+/*
+ * The repeat's lag goes when the reading returns: the client's fault list does not show it, since a
+ * clear under a cover is no fault event and no snapshot follows (HMI-COVER-FAULT-LIST), so the
+ * workflow waits a time the controller's lag clears in.
+ */
+#define LAG_CLEAR_MS 8000U
+
+/* A repeat released by the cover: counted, no decision asked, the session running. */
+static bool repeat_covered(void)
+{
+    return OBS.covered_repeats > covered_before && same_manual_running() && !SCREENS.decision_open;
+}
+
+ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
+{
+    char shown[96];
+
+    manual_start();
+    scenario("offset -300");
+    zassert_true(wait_for(decision_shown, 2U * WAIT_MS), "no decision panel: state %u", OBS.run_state);
+    tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CONTINUE), "Continue");
+    zassert_true(wait_for(continued, WAIT_MS), "the session does not continue: state %u", OBS.run_state);
+    for (uint32_t repeat = 1U; repeat <= COVER_REPEATS; repeat++) {
+        scenario("offset 0");
+        pump_for(LAG_CLEAR_MS);
+        covered_before = OBS.covered_repeats;
+        scenario("offset -300");
+        zassert_true(wait_for(repeat_covered, 2U * WAIT_MS),
+                     "repeat %u was not released by the cover: state %u, covered %u, decision %u", repeat,
+                     OBS.run_state, OBS.covered_repeats, (unsigned int)SCREENS.decision_open);
+    }
+    /* The Faults dialog counts the repeats the cover released. */
+    close_alert();
+    tap(faults_button(), "Faults");
+    (void)snprintf(shown, sizeof(shown), text(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_THIS_RUN), COVER_REPEATS);
+    if (!modal_shows(shown)) {
+        (void)snprintf(shown, sizeof(shown), text(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_COVERED_EARLIER), COVER_REPEATS);
+    }
+    zassert_true(modal_shows(shown), "the Faults dialog does not count %u covered repeats", COVER_REPEATS);
+    tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE), "Close");
+    /* The budget is used up: the next repeat asks for a decision again. */
+    scenario("offset 0");
+    pump_for(LAG_CLEAR_MS);
+    scenario("offset -300");
+    zassert_true(wait_for(decision_shown, 2U * WAIT_MS), "the repeat after the budget asks nothing: state %u",
+                 OBS.run_state);
+    tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_DECISION_CONTINUE), "Continue");
+    zassert_true(wait_for(continued, WAIT_MS), "the session does not continue: state %u", OBS.run_state);
+    scenario("offset 0");
+    manual_stop_and_exit();
+    answer_faults(0U, 0U);
+}
+
 /* ---- W7 Faults ---- */
 
 /*
