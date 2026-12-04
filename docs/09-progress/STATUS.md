@@ -1,5 +1,10 @@
 # Project status
 
+**Fact (2026-12-03, Device log texts for the controller's robustness records, furnace WI-J12-c, draft, stacked on #42):** no wire change; the codec stays synced to firmware `5c91613`.
+- **Device log (both presentations; the web demo takes the regenerated strings, its simulated log has no such records):** event 3 "<source>: <n> more changes" (sensor channel, operator display link, sensing, measurement, saving a class, a fault by its title), event 34 "Saving <class> failed" / "Saving <class> works again" (nine classes), event 35 "<n> entries of the <log> lost". Texts are the agent's default (ADR-0020).
+- **Checks:** operator diagnostics checks 926 to 928, written first (failed first: did not build).
+- **Results:** see the PR.
+
 **Fact (2026-12-03, wire 0.18 amendment: seven recording streams, furnace WI-J12-b, draft, stacked on #41):** the codec is synced to firmware `5c91613` (PR #97): `DIAG_CONFIG` carries up to 8 streams and `RECORDING_CHANGE` names streams 0 to 7.
 - **Model:** `FURNACE_HMI_CONTROLLER_RECORDING_STREAMS` 8; stream numbers 3 to 7 named (Sensor temperatures, Heater and fan outputs, Run progress, Link statistics, Runtime statistics).
 - **Settings > Recording (both presentations):** two streams per page, the event log's row below them with the pager beside it; the tab opens on its first page. A paging choice of the agent (ADR-0020), open to the owner.

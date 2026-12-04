@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1376 of 1376 strings; missing entries are NULL and fall back to English. */
+/* en: 1396 of 1396 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -823,6 +823,26 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_CTRL_LOG_BOOT_FORMAT] = "Controller started (start %u)",
     [FURNACE_HMI_UI_STRING_CTRL_LOG_BOOT_RESET_FORMAT] = "Controller started after an unusual reset (start %u)",
     [FURNACE_HMI_UI_STRING_CTRL_LOG_COUNTER_WRITE_FAILED] = "Start counter could not be saved",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT] = "%s: %u more changes",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSOR_FORMAT] = "Sensor channel %u",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_LINK] = "Operator display link",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSING] = "Sensing",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_MEASUREMENT] = "Measurement",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_STORAGE_FORMAT] = "Saving %s",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_EVENT_FORMAT] = "Controller event %u",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_FAILING_FORMAT] = "Saving %s failed",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_OK_FORMAT] = "Saving %s works again",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_1] = "faults",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_2] = "counters",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_3] = "configuration",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_4] = "settings",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_5] = "program library",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_6] = "run records",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_7] = "critical log",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_8] = "general log",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_9] = "audit log",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_FORMAT] = "storage %u",
+    [FURNACE_HMI_UI_STRING_CTRL_LOG_LOG_LOST_FORMAT] = "%u entries of the %s lost",
     [FURNACE_HMI_UI_STRING_CTRL_LOG_UNKNOWN_FORMAT] = "Controller event %u (%s)",
     [FURNACE_HMI_UI_STRING_CTRL_LOG_SINCE_START_FORMAT] = "+%u:%02u:%02u",
     [FURNACE_HMI_UI_STRING_CTRL_LOG_START_HEADING_FORMAT] = "Controller start %u, no clock",

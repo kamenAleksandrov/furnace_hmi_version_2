@@ -2461,6 +2461,42 @@ static int diagnostics_checks(const char **failure)
         !log_shows(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_CONFIG_14))) {
         return failed(failure, "A clock setting or its refusal is not listed by name.", 925);
     }
+
+    /*
+     * Furnace WI-J12-c: a repeat summary (3) names its source and the changes counted; a storage
+     * write class that fails or works again (34) and a log's lost entries (35) by name.
+     */
+    history_fixture.count = 5U;
+    history_entry(0U, 1U, 4U, 5000U, 3U, 2U, 5U, 3U, 14U, 2U, 40U, 0U);
+    history_entry(1U, 1U, 4U, 4000U, 3U, 3U, 4U, 3U, 12U, (0U << 16) | 1U, 7U, 0U);
+    history_entry(2U, 1U, 4U, 3000U, 34U, 2U, 1U, 3U, 4U, 1U, (uint32_t)-5, 0U);
+    history_entry(3U, 1U, 4U, 2000U, 34U, 0U, 1U, 3U, 4U, 0U, 0U, 0U);
+    history_entry(4U, 1U, 4U, 1000U, 35U, 1U, 2U, 2U, 9U, 12U, 0U, 0U);
+    {
+        char source[64];
+        char fault[96];
+        char saving[96];
+        char store_class[64];
+
+        (void)snprintf(source, sizeof(source), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSOR_FORMAT), 2U);
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT), source, 40U);
+        (void)snprintf(fault, sizeof(fault), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT),
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_1), 7U);
+        if (!give_diagnostics() || !log_shows(text) || !log_shows(fault)) {
+            return failed(failure, "A repeat summary does not name its source and the changes counted.", 926);
+        }
+        (void)snprintf(store_class, sizeof(store_class), "%s", furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_4));
+        (void)snprintf(saving, sizeof(saving), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_FAILING_FORMAT), store_class);
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_OK_FORMAT), store_class);
+        if (!log_shows(saving) || !log_shows(text)) {
+            return failed(failure, "A failing or recovered storage write is not listed by its class.", 927);
+        }
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_LOG_LOST_FORMAT), 12U,
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_8));
+        if (!log_shows(text)) {
+            return failed(failure, "A log's lost entries are not listed with the log's name.", 928);
+        }
+    }
     return 0;
 }
 
