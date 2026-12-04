@@ -567,7 +567,7 @@ static void health_conditions(void)
     o.warning_active = true;
     o.controller_version_known = true;
     o.controller_proto_major = 0U;
-    o.controller_proto_minor = 17U;
+    o.controller_proto_minor = 18U;
     o.frames_dropped = 2U;
     o.frames_ignored = 3U;
     o.event_gaps = 4U;
@@ -578,7 +578,7 @@ static void health_conditions(void)
                c.store_readiness == 4U && c.warning_active,
            "the controller's measurement and storage as received");
     EXPECT(c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT && c.protocol_known && c.protocol_major == 0U &&
-               c.protocol_minor == 17U,
+               c.protocol_minor == 18U,
            "this display's link and the controller's protocol");
     EXPECT(c.frames_dropped == 2U && c.frames_ignored == 3U && c.event_gaps == 4U &&
                c.snapshots_incomplete == 5U && c.write_shortfalls == 6U,

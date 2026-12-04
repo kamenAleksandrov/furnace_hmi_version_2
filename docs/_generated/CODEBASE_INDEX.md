@@ -105,7 +105,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 | `furnace_hmi_wire_conformance` | EXECUTABLE | `Debug` | 3 | 0 |
 | `app` | STATIC_LIBRARY | `default` | 5 | 0 |
 | `offsets` | OBJECT_LIBRARY | `default` | 0 | 1 |
-| `..__..__..__..__furnace_hmi_version_2__.deps__zephyr-workspace__zephyr__arch__x86__core` | STATIC_LIBRARY | `default` | 0 | 19 |
+| `arch__x86__core` | STATIC_LIBRARY | `default` | 0 | 19 |
 | `arch__common` | STATIC_LIBRARY | `default` | 0 | 1 |
 | `drivers__console` | STATIC_LIBRARY | `default` | 0 | 1 |
 | `drivers__interrupt_controller` | STATIC_LIBRARY | `default` | 0 | 3 |
@@ -206,7 +206,7 @@ Repository files come from Git's tracked and non-ignored worktree views at `.`.
 
 | Board | Source | Definition/build |
 | --- | --- | --- |
-| `qemu_x86` | CMakeCache.txt | `build/zephyr-qemu_x86` |
+| `qemu_x86` | CMakeCache.txt | `.deps/zephyr-workspace/zephyr/boards/qemu/x86` |
 
 ## Files
 

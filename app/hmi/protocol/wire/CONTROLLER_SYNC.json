@@ -1,6 +1,6 @@
 {
   "controller_repository": "kamenAleksandrov/furnace-firmware-v2",
-  "controller_revision": "8523867f531b802a74516ee90ca357da58418cfa",
+  "controller_revision": "5c91613803ecacaf3102760dd294075e1e496bc5",
   "wire_format": "docs/interfaces/controller-wire-format.md",
   "note": "Pinned copy (ADR-0009). Do not edit the copied files; change the controller first, then sync.",
   "files": [
@@ -17,12 +17,12 @@
     {
       "path": "app/hmi/protocol/wire/include/furnace/wire.h",
       "source": "core/wire/include/furnace/wire.h",
-      "sha256": "1c8a7a522575337b1aeba6c44e0febf73b044a04a05b98eeb8cefbb7fe047186"
+      "sha256": "bd92a8b15f17b1dfe40603f0a9fb64a73fbfcbd8fc072fdfa8305af7aa6c31c0"
     },
     {
       "path": "app/hmi/protocol/wire/include/furnace/wire_messages.h",
       "source": "core/wire/include/furnace/wire_messages.h",
-      "sha256": "09ad27f43db7116e5713a33014326a2a54c97623ad3e177d40ca42b204f820da"
+      "sha256": "453c8d3a27d2d4b7648500dfdd8e11b6ccc5e62ae742ca4f94a49d469ecf9066"
     },
     {
       "path": "app/hmi/protocol/wire/src/wire_frame.c",
@@ -32,7 +32,7 @@
     {
       "path": "app/hmi/protocol/wire/src/wire_messages.c",
       "source": "core/wire/src/wire_messages.c",
-      "sha256": "38cd0e849708825f72583918f2ab229d970f0ccda6aacb283a65040118e0ee86"
+      "sha256": "5ac04ab63b912c748a9889dca54bea1b85bf0beae11fa3c32c741734c04b5c58"
     },
     {
       "path": "tests/conformance/wire/vector_table.h",
@@ -42,7 +42,7 @@
     {
       "path": "tests/conformance/wire/wire_vectors_gen.c",
       "source": "scripts/wire_vectors.py --emit-c",
-      "sha256": "a10365ab116cb4c67b2b7287e73d5b48280864b42060a56c6ea41b09ae1b2af3"
+      "sha256": "69530537e5b003805ebeacb3449e22de6c4dd9096fec90456aec34ffacb4121a"
     }
   ]
 }
