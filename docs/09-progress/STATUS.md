@@ -1,5 +1,19 @@
 # Project status
 
+**Fact (2026-12-03, wire 0.18 health subsystems, furnace WI-J12-a, draft):** the codec is synced to firmware `8a6cee3` (PR #96): `HEALTH` carries up to 16 subsystems, and a 0.17 controller is refused at `HELLO`.
+- **Model and client:** `FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS` 16; a 14-subsystem report is kept whole (client test "health").
+- **Health dashboard (both presentations):**
+  - Sensors gains "Sensor channels" (`SENSORS` 11). The card stays the measurement unless the channels are worse; then it names them.
+  - A sixth card, **Outputs**, shows "Heater outputs" (`ACTUATOR` 12) and "Fan" (`FAN` 13): commanded values, failures, contactor closes, "no feedback". The placement is the agent's default (ADR-0020), open to the owner.
+  - Runtime's "Reset cause" fact becomes "Watchdog and reset" (`WATCHDOG` 14).
+- **Labs and web demo (SIMULATION ONLY):** fourteen subsystems as the controller gives them, protocol 0.18. The sensor channels follow a sensor fault; outputs, fan and watchdog are UNKNOWN.
+- **Checks:** operator health checks 1132 to 1137 (watchdog, Outputs card and section, sensor channels, a trip under a qualified measurement); the client tests and the web smoke test updated for 0.18. Written with the change, not run red first.
+- **Results:**
+  - GCC `host-debug` 19/19; MSVC core 16/16, desktop 19/19, UI lab 18/18; web smoke passes.
+  - Twister native_sim: controller link, operator content, availability and wire conformance pass; the workflow suites build. qemu_x86 (Windows): four configurations build (not run, as before).
+  - End to end against firmware `link_pty` at `8a6cee3`: client suite 14/14, operator suite 8/8.
+  - Codebase index regenerated; `sync_controller_wire.py --against` the firmware checkout passes.
+
 **Fact (2026-12-02, end-to-end workflows for furnace WI-E13):** the client and operator workflows follow the controller's measurement-loss pause (furnace SENS-10, WI-E13, firmware #80). Before this, the full client suite failed from test_b on and operator W5 failed against the firmware stack.
 - **Client `test_b_sensor_fault_and_recovery`:**
   - A lost sensor pauses the Manual session: no heating requested, nothing latched, the assistance time counting.

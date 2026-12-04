@@ -36,12 +36,17 @@
 #define CONFIG_ACTIONS 14U /* 13, 14: CLOCK_SET applied and refused (M21-7e) */
 #define MEASUREMENT_STATES 6U
 #define SENSING_STATES 7U
-#define SUBSYSTEMS 10U
+#define SUBSYSTEMS 14U
 
 /* Health subsystems whose detail is a count (controller interface, 20d-4). */
 #define SUBSYSTEM_CONTROL_LOOP 1U
 #define SUBSYSTEM_RECORDER 6U
 #define SUBSYSTEM_EVENT_LOG 9U
+/* Wire 0.18 (furnace WI-J12): the sensor channels, the heater outputs, the fan, watchdog and reset. */
+#define SUBSYSTEM_SENSORS 11U
+#define SUBSYSTEM_ACTUATOR 12U
+#define SUBSYSTEM_FAN 13U
+#define SUBSYSTEM_WATCHDOG 14U
 
 static const char *text_of(furnace_hmi_ui_string_id_t id)
 {
@@ -351,6 +356,8 @@ const char *operator_subsystem_name(uint8_t subsystem, char *buffer, size_t capa
         FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_5, FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_6,
         FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_7, FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_8,
         FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_9, FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_10,
+        FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_11, FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_12,
+        FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_13, FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_14,
     };
 
     if (subsystem >= 1U && subsystem <= SUBSYSTEMS) {
@@ -501,6 +508,27 @@ static const uint8_t runtime_parts[] = {
 };
 static const uint8_t communication_parts[] = { SUBSYSTEM_LINK };
 static const uint8_t storage_parts[] = { SUBSYSTEM_STORAGE, SUBSYSTEM_RECORDER, SUBSYSTEM_EVENT_LOG };
+static const uint8_t sensor_parts[] = { SUBSYSTEM_SENSORS };
+static const uint8_t output_parts[] = { SUBSYSTEM_ACTUATOR, SUBSYSTEM_FAN };
+
+/* SENSORS detail (furnace WI-J12): the state, faulted channels, the excluded count and flags. */
+#define SENSORS_STATES 7U
+#define SENSORS_TRIPPED (1UL << 24)
+#define SENSORS_EXPIRED (1UL << 25)
+#define SENSORS_INVALID (1UL << 26)
+/* ACTUATOR and FAN detail flags. */
+#define ACTUATOR_SSR_ON 0x1U
+#define ACTUATOR_CONTACTOR_ON 0x2U
+#define ACTUATOR_FEEDBACK 0x4U
+#define ACTUATOR_NESTED 0x8U
+#define ACTUATOR_FAULTS 3U
+#define FAN_ON 0x1U
+#define FAN_FORCED 0x2U
+#define FAN_OUTPUT 0x4U
+#define FAN_FEEDBACK 0x8U
+/* WATCHDOG detail flags. */
+#define WATCHDOG_SUPERVISING 0x1U
+#define WATCHDOG_RESET_UNUSUAL 0x4U
 
 const char *operator_health_state_text(uint8_t state)
 {
@@ -644,10 +672,190 @@ static void storage_detail(uint32_t flags, char *buffer, size_t capacity)
     }
 }
 
+/* Appends ", text" (or text first); false once the buffer is full (the label ends it with dots). */
+static bool append_text(char *buffer, size_t capacity, size_t *used, const char *text)
+{
+    const int n = snprintf(buffer + *used, capacity - *used, "%s%s", *used == 0U ? "" : ", ", text);
+
+    if (n < 0 || (size_t)n >= capacity - *used) {
+        return false;
+    }
+    *used += (size_t)n;
+    return true;
+}
+
+/* WI-J12: the chamber state, the faulted channels by the controller's numbers, the excluded count, the flags. */
+static void sensors_detail(uint32_t detail, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t states[SENSORS_STATES] = {
+        FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_1, FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_2,
+        FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_3, FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_4,
+        FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_5, FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_6,
+        FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_7,
+    };
+    const uint32_t state = detail & 0xFFU;
+    const uint32_t faulted = (detail >> 8) & 0xFFU;
+    const uint32_t excluded = (detail >> 16) & 0xFFU;
+    char text[48];
+    size_t used = 0U;
+
+    buffer[0] = '\0';
+    if (state >= 1U && state <= SENSORS_STATES) {
+        (void)snprintf(text, sizeof(text), "%s", text_of(states[state - 1U]));
+    } else {
+        (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT), (unsigned int)state);
+    }
+    if (!append_text(buffer, capacity, &used, text)) {
+        return;
+    }
+    if ((detail & SENSORS_TRIPPED) != 0U &&
+        !append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_TRIPPED))) {
+        return;
+    }
+    if (faulted != 0U) {
+        char channels[24];
+        size_t at = 0U;
+
+        channels[0] = '\0';
+        for (unsigned int ch = 0U; ch < 8U; ++ch) {
+            if ((faulted & (1U << ch)) != 0U) {
+                const int n = snprintf(channels + at, sizeof(channels) - at, "%s%u", at == 0U ? "" : " ", ch);
+
+                at += n > 0 ? (size_t)n : 0U;
+            }
+        }
+        (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_FAULTED_FORMAT), channels);
+        if (!append_text(buffer, capacity, &used, text)) {
+            return;
+        }
+    }
+    if (excluded != 0U) {
+        (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_EXCLUDED_FORMAT),
+                       (unsigned int)excluded);
+        if (!append_text(buffer, capacity, &used, text)) {
+            return;
+        }
+    }
+    if ((detail & SENSORS_EXPIRED) != 0U &&
+        !append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_EXPIRED))) {
+        return;
+    }
+    if ((detail & SENSORS_INVALID) != 0U) {
+        (void)append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_INVALID));
+    }
+}
+
+/* WI-J12: the commanded outputs, a write failure, a port defect, the contactor closes; never proof. */
+static void actuator_detail(uint32_t detail, char *buffer, size_t capacity)
+{
+    static const furnace_hmi_ui_string_id_t faults[ACTUATOR_FAULTS] = {
+        FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_FAULT_1, FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_FAULT_2,
+        FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_FAULT_3,
+    };
+    const uint32_t fault = (detail >> 8) & 0xFFU;
+    char text[64];
+    size_t used = 0U;
+
+    buffer[0] = '\0';
+    /* A failure first, so a cut text never hides it. */
+    if (fault != 0U) {
+        if (fault <= ACTUATOR_FAULTS) {
+            (void)snprintf(text, sizeof(text), "%s", text_of(faults[fault - 1U]));
+        } else {
+            (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_CODE_FORMAT), (unsigned int)fault);
+        }
+        if (!append_text(buffer, capacity, &used, text)) {
+            return;
+        }
+    }
+    if ((detail & ACTUATOR_NESTED) != 0U &&
+        !append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_NESTED))) {
+        return;
+    }
+    (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_COMMANDED_FORMAT),
+                   text_of((detail & ACTUATOR_SSR_ON) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_ON
+                                                            : FURNACE_HMI_UI_STRING_HEALTH_OFF),
+                   text_of((detail & ACTUATOR_CONTACTOR_ON) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_ON
+                                                                  : FURNACE_HMI_UI_STRING_HEALTH_OFF));
+    if (!append_text(buffer, capacity, &used, text)) {
+        return;
+    }
+    (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_CLOSES_FORMAT),
+                   (unsigned int)(detail >> 16));
+    if (!append_text(buffer, capacity, &used, text)) {
+        return;
+    }
+    if ((detail & ACTUATOR_FEEDBACK) == 0U) {
+        (void)append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_NO_FEEDBACK));
+    }
+}
+
+/* WI-J12: failed writes first, then the command, a Stop's force, no fan output, no feedback. */
+static void fan_detail(uint32_t detail, char *buffer, size_t capacity)
+{
+    const uint32_t failures = (detail >> 16) & 0xFFU;
+    char text[64];
+    size_t used = 0U;
+
+    buffer[0] = '\0';
+    if (failures != 0U) {
+        (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_FAN_FAILURES_FORMAT),
+                       (unsigned int)failures);
+        if (!append_text(buffer, capacity, &used, text)) {
+            return;
+        }
+    }
+    (void)snprintf(text, sizeof(text), text_of(FURNACE_HMI_UI_STRING_HEALTH_FAN_COMMANDED_FORMAT),
+                   text_of((detail & FAN_ON) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_ON : FURNACE_HMI_UI_STRING_HEALTH_OFF));
+    if (!append_text(buffer, capacity, &used, text)) {
+        return;
+    }
+    if ((detail & FAN_FORCED) != 0U &&
+        !append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_FAN_FORCED))) {
+        return;
+    }
+    if ((detail & FAN_OUTPUT) == 0U &&
+        !append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_FAN_NO_OUTPUT))) {
+        return;
+    }
+    if ((detail & FAN_FEEDBACK) == 0U) {
+        (void)append_text(buffer, capacity, &used, text_of(FURNACE_HMI_UI_STRING_HEALTH_NO_FEEDBACK));
+    }
+}
+
+/* WI-J12: whether a watchdog supervises, then this start's reset cause (unusual when the controller says so). */
+static void watchdog_detail(uint32_t detail, const furnace_hmi_controller_health_t *health, char *buffer,
+                            size_t capacity)
+{
+    char reset[48];
+
+    if (health->reset_cause_known) {
+        (void)snprintf(reset, sizeof(reset),
+                       text_of((detail & WATCHDOG_RESET_UNUSUAL) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_RESET_UNUSUAL_FORMAT
+                                                                       : FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_RESET_FORMAT),
+                       (unsigned int)health->reset_cause);
+    } else {
+        (void)snprintf(reset, sizeof(reset), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_RESET_UNKNOWN));
+    }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_HEALTH_LIST_FORMAT),
+                   text_of((detail & WATCHDOG_SUPERVISING) != 0U ? FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_ACTIVE
+                                                                 : FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_NONE),
+                   reset);
+}
+
 /* A subsystem's detail as the controller's rules define it (interface, Diagnostics). */
 static void part_detail(const furnace_hmi_controller_subsystem_t *s, char *buffer, size_t capacity)
 {
     switch (s->subsystem) {
+    case SUBSYSTEM_SENSORS:
+        sensors_detail(s->detail, buffer, capacity);
+        return;
+    case SUBSYSTEM_ACTUATOR:
+        actuator_detail(s->detail, buffer, capacity);
+        return;
+    case SUBSYSTEM_FAN:
+        fan_detail(s->detail, buffer, capacity);
+        return;
     case SUBSYSTEM_THREAD_CONTROL:
     case 3U:
     case 4U:
@@ -918,6 +1126,7 @@ uint8_t operator_health_rows(operator_health_section_t section, const operator_h
                                    : warning_active(in) ? FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE
                                                         : FURNACE_HMI_UI_STRING_HEALTH_WARNING_OFF));
         }
+        add_parts(health, sensor_parts, sizeof(sensor_parts), rows, &count, capacity); /* wire 0.18 */
         temperature_text(in, value, sizeof(value));
         add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, value);
         measurement_faults_text(in, value, sizeof(value));
@@ -926,17 +1135,26 @@ uint8_t operator_health_rows(operator_health_section_t section, const operator_h
                  text_of(FURNACE_HMI_UI_STRING_HEALTH_EACH_SENSOR_NOT_REPORTED));
         break;
     }
-    case OPERATOR_HEALTH_RUNTIME:
+    case OPERATOR_HEALTH_RUNTIME: {
         add_parts(health, runtime_parts, sizeof(runtime_parts), rows, &count, capacity);
+        /* Wire 0.18: the watchdog row carries this start's reset cause, which was a fact before. */
+        const furnace_hmi_controller_subsystem_t *watchdog = reported(health, SUBSYSTEM_WATCHDOG);
+        char name[48];
+        operator_health_row_t *row =
+            add_row(rows, &count, capacity, operator_subsystem_name(SUBSYSTEM_WATCHDOG, name, sizeof(name)),
+                    watchdog != NULL ? health_known(watchdog->state) : FURNACE_HMI_HEALTH_UNKNOWN);
+
+        if (row != NULL && watchdog != NULL) {
+            watchdog_detail(watchdog->detail, health, row->detail, sizeof(row->detail));
+        } else if (row != NULL) {
+            (void)snprintf(row->detail, sizeof(row->detail), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_NOT_REPORTED));
+        }
         uptime_text(health, value, sizeof(value));
         add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_UPTIME, value);
-        if (health->reset_cause_known) {
-            (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_RESET_FORMAT),
-                           (unsigned int)health->reset_cause);
-        } else {
-            (void)snprintf(value, sizeof(value), "%s", text_of(FURNACE_HMI_UI_STRING_HEALTH_RESET_UNKNOWN));
-        }
-        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_RESET, value);
+        break;
+    }
+    case OPERATOR_HEALTH_OUTPUTS:
+        add_parts(health, output_parts, sizeof(output_parts), rows, &count, capacity);
         break;
     case OPERATOR_HEALTH_COMMUNICATION:
         add_parts(health, communication_parts, sizeof(communication_parts), rows, &count, capacity);
@@ -1034,13 +1252,27 @@ void operator_health_summary(operator_health_section_t section, const operator_h
 
     (void)memset(summary, 0, sizeof(*summary));
     switch (section) {
-    case OPERATOR_HEALTH_SENSORS:
+    case OPERATOR_HEALTH_SENSORS: {
+        /* The measurement, unless the controller's sensor channels are worse (a trip under a qualified
+         * measurement): a card is never better than a part it holds (wire 0.18). */
+        const furnace_hmi_controller_subsystem_t *channels = reported(in->health, SUBSYSTEM_SENSORS);
+        const uint8_t channels_state = channels != NULL ? health_known(channels->state) : FURNACE_HMI_HEALTH_UNKNOWN;
+        char name[48];
+
         summary->state = measurement_health(in);
         (void)snprintf(summary->state_text, sizeof(summary->state_text), "%s",
                        warning_active(in) ? text_of(FURNACE_HMI_UI_STRING_HEALTH_WARNING_ACTIVE) : measurement_text(in));
+        if (health_rank(channels_state) > health_rank(summary->state)) {
+            summary->state = channels_state;
+            (void)snprintf(summary->state_text, sizeof(summary->state_text),
+                           text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_FORMAT),
+                           operator_subsystem_name(SUBSYSTEM_SENSORS, name, sizeof(name)),
+                           operator_health_state_text(channels_state));
+        }
         fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_TEMPERATURE, summary->line, sizeof(summary->line));
         fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_SENSOR_FAULTS, summary->caption, sizeof(summary->caption));
         break;
+    }
     case OPERATOR_HEALTH_RUNTIME:
         worst_part(rows, count, summary);
         fact_line(rows, count, FURNACE_HMI_UI_STRING_HEALTH_UPTIME, summary->caption, sizeof(summary->caption));
@@ -1061,6 +1293,9 @@ void operator_health_summary(operator_health_section_t section, const operator_h
         (void)snprintf(summary->line, sizeof(summary->line), text_of(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_LINE_FORMAT), value);
         (void)snprintf(summary->caption, sizeof(summary->caption), text_of(FURNACE_HMI_UI_STRING_HEALTH_STARTS_LINE_FORMAT),
                        (unsigned int)in->health->boot_count);
+        break;
+    case OPERATOR_HEALTH_OUTPUTS:
+        worst_part(rows, count, summary);
         break;
     default:
         break;

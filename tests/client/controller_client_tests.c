@@ -556,7 +556,7 @@ static void handshake_to_current(void)
     EXPECT(o->identity_known && o->session_id[0] == SESSION_A && o->session_id[15] == SESSION_A,
            "controller session");
     EXPECT(o->firmware_id == 1U && o->boot_count == 7U, "firmware and boot count");
-    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 17U, "version 0.17");
+    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 18U, "version 0.18");
     EXPECT(o->capabilities_valid && strcmp(o->model_id, "FX-SIM-A") == 0, "model");
     EXPECT(o->status_interval_ms == 200U && o->heartbeat_interval_ms == 500U &&
                o->link_silence_ms == 3000U,
@@ -3049,12 +3049,17 @@ static void send_health(uint32_t request_id, uint8_t session, uint8_t overall)
     h->overall = overall;
     h->reset_cause_known = true;
     h->reset_cause = 0x2U;
-    h->subsystems_count = 2U;
-    h->subsystems[0].subsystem = 1U;
-    h->subsystems[0].state = FURNACE_HMI_HEALTH_OK;
+    /* Wire 0.18 (furnace WI-J12): fourteen subsystems, more than the ten of 0.17. */
+    h->subsystems_count = 14U;
+    for (uint8_t i = 0U; i < 14U; ++i) {
+        h->subsystems[i].subsystem = (uint8_t)(i + 1U);
+        h->subsystems[i].state = FURNACE_HMI_HEALTH_OK;
+    }
     h->subsystems[1].subsystem = 3U;
     h->subsystems[1].state = FURNACE_HMI_HEALTH_UNKNOWN;
     h->subsystems[1].detail = 0x5U;
+    h->subsystems[13].state = FURNACE_HMI_HEALTH_WARNING;
+    h->subsystems[13].detail = 0x6U;
     h->faults_active = 1U;
     h->faults_latched = 2U;
     h->faults_unacknowledged = 3U;
@@ -3171,10 +3176,13 @@ static void health_reported(void)
                health()->boot_count == 7U && health()->reset_cause_known &&
                health()->reset_cause == 0x2U,
            "identity and overall");
-    EXPECT(health()->subsystem_count == 2U && health()->subsystems[1].subsystem == 3U &&
+    EXPECT(health()->subsystem_count == 14U && health()->subsystems[1].subsystem == 3U &&
                health()->subsystems[1].state == FURNACE_HMI_HEALTH_UNKNOWN &&
                health()->subsystems[1].detail == 0x5U,
            "subsystems as received, unknown kept");
+    EXPECT(health()->subsystems[13].subsystem == 14U && health()->subsystems[13].state == FURNACE_HMI_HEALTH_WARNING &&
+               health()->subsystems[13].detail == 0x6U,
+           "the fourteenth subsystem of wire 0.18 kept");
     EXPECT(health()->faults_active == 1U && health()->faults_latched == 2U &&
                health()->faults_unacknowledged == 3U && health()->service_s == 3600U &&
                health()->service_valid,
