@@ -397,7 +397,9 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('[...document.querySelectorAll(\'.program-fact-row .program-fact span\')].map(x=>x.textContent).join(\'|\')'), 'Stages|Max. °C');
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'View stages\').click()');
     assert.strictEqual(await evaluate('document.querySelector(\'.stage-card .stage-meta\')'), null);
-    assert.match(await evaluate('document.querySelector(\'.stage-card\').textContent'), /1[\\s\\S]*Heating[\\s\\S]*40 °C[\\s\\S]*50 min/i);
+    // WI-A06 slice 3: the Heating duration is the controller's plan (40 C from 23.0 C at 0.3 C/min), not the stored 50 min.
+    await sleep(300);
+    assert.match(await evaluate('document.querySelector(\'.stage-card\').textContent'), /1[\\s\\S]*Heating[\\s\\S]*40 °C[\\s\\S]*57 min/i);
     await evaluate('programRoute=\'library\';render()');
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'New program\').click()');
     assert.strictEqual(await evaluate('mainPage'), 'program-editor');
@@ -587,6 +589,19 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('(() => { setManualValue("target", 190); const high = manualDraft.target; setManualValue("target", 5); const low = manualDraft.target; setManualValue("rate", 9); const fast = manualDraft.rate; setManualValue("rate", 0); const slow = manualDraft.rate; manualDraft = {target: 121, rate: 1.9}; return [high, low, fast, slow].join("|"); })()'), '180|20|3|0.1');
     await evaluate('cancelProgramEditor()');
     assert.strictEqual(await evaluate('mainPage + "|" + programEditor'), 'programs|null');
+    // WI-A06 slice 3 (owner 2026-12-03): a stored program's Heating durations and graph come from the controller's check when
+    // it opens, "Checking with the controller…" until the answer; the minutes stored with the demo program are never shown.
+    await evaluate('mainPage="programs";programRoute="detail";selectedProgram=0;render()');
+    assert.strictEqual(await evaluate('document.querySelector("#content .program-checking")?.textContent'), 'Checking with the controller…');
+    await sleep(300);
+    assert.strictEqual(await evaluate('!!document.querySelector("#content .program-checking")+"|"+!!document.querySelector("#content .program-graph")'), 'false|true');
+    await evaluate('programRoute="stages";programStagePage=0;render()');
+    const storedTimes = await evaluate('programCatalogue[0].stages.slice(0,9).map(s=>minutesText(s.minutes)).join("|")');
+    const plannedTimes = await evaluate(`(()=>{const p=programCatalogue[0],a=programCheck.answer;return p.stages.slice(0,9).map((s,i)=>s.kind==='Hold'?minutesText(s.minutes):minutesText(Math.ceil((a.plan[i].endS-(i?a.plan[i-1].endS:0))/60))).join('|');})()`);
+    assert.notStrictEqual(plannedTimes, storedTimes);
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .stage-time")].map(e=>e.textContent).join("|")'), plannedTimes);
+    await evaluate('programRoute="library";render()');
+
     // WI-A06 slice 2 (owner 2026-12-02): the editors show the controller's answer to the draft; they compute no program
     // rules or Heating durations themselves.
     assert.strictEqual(await evaluate('[typeof curingEstimateSeconds, typeof stageRuleProblem, typeof stageRuleText, typeof reflowStages, typeof stageStarts].join("|")'),

@@ -14,8 +14,7 @@ _Static_assert(FURNACE_HMI_OPERATOR_PROGRAM_NAME_CAPACITY >=
                    FURNACE_HMI_CONTROLLER_PROGRAM_NAME_CAPACITY + 1U,
                "the screens hold every name");
 
-/* A program's first ramp starts at the planning reference (PROG-12); without one, at its first
- * target, so no temperature is assumed (PROG-14). */
+/* A Hold first in a program has no previous target: none is assumed (PROG-14). */
 #define NO_REFERENCE INT32_MIN
 /* SETTINGS settings_state NONE: the controller has no settings store (interface, Settings). */
 #define SETTINGS_STATE_NONE 0U
@@ -150,10 +149,6 @@ static bool program_of(const furnace_hmi_controller_program_t *in,
         }
         const int32_t target = s->target_decicelsius;
         const int32_t rate = s->rate_decicelsius_per_min;
-        if (previous == NO_REFERENCE) {
-            previous = target; /* no reference: the first ramp takes no time */
-        }
-        const int64_t rise = target > previous ? (int64_t)target - previous : (int64_t)previous - target;
 
         /* Exact: what the editors can show and save again unchanged, within the controller's limits. */
         exact = exact && s->kind == FURNACE_HMI_CONTROLLER_STAGE_HEATING && target % 10 == 0 &&
@@ -164,12 +159,9 @@ static bool program_of(const furnace_hmi_controller_program_t *in,
         /* Rounded to the nearest degree for the display only; inexact marks it. */
         t->target_c = (int32_t)(((int64_t)target + (target >= 0 ? 5 : -5)) / 10);
         t->rate_tenths_c_per_minute = rate;
-        /* Minutes of the ramp at the rate, at least one (the fixtures' rule). */
-        const int64_t minutes = rate > 0 ? (rise + rate - 1) / rate : 0;
-        t->minutes = minutes > INT32_MAX ? INT32_MAX : (int32_t)minutes;
-        if (t->minutes < 1) {
-            t->minutes = 1;
-        }
+        /* The ramp's minutes are the controller's: the screens take them from its check of the
+         * program when it opens (WI-A06 slice 3, owner 2026-12-03). None is derived here. */
+        t->minutes = 0;
         previous = target;
     }
     return exact;

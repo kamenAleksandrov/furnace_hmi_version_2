@@ -3550,6 +3550,91 @@ static int program_check_checks(const char **failure)
     return 0;
 }
 
+/*
+ * WI-A06 slice 3 (owner 2026-12-03, HMI-A06-STORED-PREVIEW): a stored program's Heating durations
+ * and graph come from the controller's check when it opens, "Checking with the controller…"
+ * until the answer; never from durations the HMI derives or stores. "Stored one" is stored with
+ * 50 min for its Heating stage; the controller plans 97 min (5820 s from 23.0 C at 1.0 C/min).
+ */
+static int stored_preview_checks(const char **failure)
+{
+    static const int32_t one[] = {120};
+    furnace_hmi_program_draft_t draft;
+    static furnace_hmi_program_check_t answered;
+    char planned[32];
+    char stored[32];
+
+    (void)memset(&library, 0, sizeof(library));
+    program_of_targets(0U, 50U, "Stored one", one, 1U, 0);
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        !furnace_hmi_operator_screens_set_program_limits(&screens, &fixture_limits, &fixture_reference)) {
+        return failed(failure, "The library or the limits could not be given.", 1090);
+    }
+    furnace_hmi_probe_settle();
+    screens.program_editor_active = false;
+    screens.staged_program = UINT8_MAX; /* no draft of an earlier check left open */
+    screens.staged_session_active = false;
+    screens.program_checker = NULL;
+    (void)snprintf(planned, sizeof(planned), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES), 97L);
+    (void)snprintf(stored, sizeof(stored), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES), 50L);
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1091);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Stored one"));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING)) {
+        return failed(failure, "A stored program's graph does not say it waits for the controller's check.", 1092);
+    }
+    if (!furnace_hmi_operator_screens_take_program_check(&screens, &draft) || draft.stage_count != 1U ||
+        draft.stages[0].kind != FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING || draft.stages[0].target_decicelsius != 1200 ||
+        draft.stages[0].rate_decicelsius_per_min != 10 || strcmp(draft.name, "Stored one") != 0 ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL) {
+        return failed(failure, "Opening a stored program does not hand it to the controller's check.", 1093);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VIEW_STAGES)));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_STAGES || page_has(stored) ||
+        !page_has(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_PENDING))) {
+        return failed(failure, "A stored Heating stage shows a duration the controller has not planned.", 1094);
+    }
+    ++checks_asked;
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !page_has(planned) ||
+        page_has(stored)) {
+        return failed(failure, "A stored Heating stage does not show the controller's planned duration.", 1095);
+    }
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, false) || page_has(planned)) {
+        return failed(failure, "An answer of another draft is shown as the stored program's plan.", 1096);
+    }
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true)) {
+        return failed(failure, "The answer could not be given again.", 1097);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK)));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL || page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING) ||
+        furnace_hmi_operator_screens_take_program_check(&screens, &draft)) {
+        return failed(failure, "A planned stored program still waits, or is handed to the check again.", 1098);
+    }
+
+    /* The labs answer at once: the plan is shown as the page opens. */
+    screens.program_checker = lab_checker;
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1099);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Stored one"));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VIEW_STAGES)));
+    furnace_hmi_probe_settle();
+    if (!page_has(planned) || page_has(stored) || page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING)) {
+        return failed(failure, "The labs' stored program does not show the plan at once.", 1100);
+    }
+    screens.program_checker = NULL;
+    return 0;
+}
+
 static int limits_checks(const char **failure)
 {
     static const int32_t one[] = {120};
@@ -3690,7 +3775,11 @@ static int limits_checks(const char **failure)
         return failed(failure, "The reference is offered for change during execution.", 1016);
     }
     const int unusual = unusual_limits_checks(failure);
-    return unusual != 0 ? unusual : program_check_checks(failure);
+    if (unusual != 0) {
+        return unusual;
+    }
+    const int check = program_check_checks(failure);
+    return check != 0 ? check : stored_preview_checks(failure);
 }
 
 /* 2026-11-23T12:00:59.999Z, a Monday: the controller's time in the clock check. */
