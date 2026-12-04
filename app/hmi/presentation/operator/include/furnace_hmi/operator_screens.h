@@ -996,6 +996,7 @@ struct furnace_hmi_operator_screens {
     furnace_hmi_controller_recording_t simulated_recording;
     bool recording_read_wanted;
     bool recording_tab_shown;
+    uint8_t recording_page; /* furnace WI-J12-b: two streams per page */
     uint8_t recording_edit_stream;
     uint8_t recording_outcome_stream;
     furnace_hmi_operator_setting_outcome_t recording_outcome;

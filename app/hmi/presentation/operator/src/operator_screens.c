@@ -185,6 +185,9 @@ typedef enum {
     /* WI-H13: Settings > Recording, a stream's interval keypad and its on/off. */
     OPERATOR_ACTION_SETTINGS_EDIT_RECORDING,
     OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING,
+    /* Furnace WI-J12-b: the Recording tab's pages. */
+    OPERATOR_ACTION_SETTINGS_RECORDING_PREVIOUS,
+    OPERATOR_ACTION_SETTINGS_RECORDING_NEXT,
     OPERATOR_ACTION_SETTINGS_CLOCK_STEP,
     OPERATOR_ACTION_SETTINGS_CLOCK_SET,
     OPERATOR_ACTION_SETTINGS_SHOW_CONNECTION_SETUP,
@@ -10682,12 +10685,27 @@ static void simulate_recording(furnace_hmi_operator_screens_t *explorer)
     furnace_hmi_controller_recording_t *r = &explorer->simulated_recording;
     (void)memset(r, 0, sizeof(*r));
     r->valid = true;
-    r->count = 2U;
+    r->count = 7U; /* furnace WI-J12-b: the DIAG-08 streams after the trace and health */
     r->streams[0] = (furnace_hmi_controller_recording_stream_t){
         .stream = FURNACE_HMI_RECORDING_STREAM_TRACE, .enabled = true, .operator_adjustable = true,
         .interval_ms = 30000U, .min_ms = 1000U, .max_ms = 600000U };
     r->streams[1] = (furnace_hmi_controller_recording_stream_t){
         .stream = FURNACE_HMI_RECORDING_STREAM_HEALTH, .enabled = true, .operator_adjustable = false,
+        .interval_ms = 60000U, .min_ms = 10000U, .max_ms = 3600000U };
+    r->streams[2] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_TEMPERATURES, .enabled = true, .operator_adjustable = true,
+        .interval_ms = 10000U, .min_ms = 1000U, .max_ms = 600000U };
+    r->streams[3] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_OUTPUTS, .enabled = true, .operator_adjustable = true,
+        .interval_ms = 5000U, .min_ms = 1000U, .max_ms = 600000U };
+    r->streams[4] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_PROGRESS, .enabled = true, .operator_adjustable = false,
+        .interval_ms = 60000U, .min_ms = 10000U, .max_ms = 3600000U };
+    r->streams[5] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_LINK_STATS, .enabled = false, .operator_adjustable = false,
+        .interval_ms = 60000U, .min_ms = 10000U, .max_ms = 3600000U };
+    r->streams[6] = (furnace_hmi_controller_recording_stream_t){
+        .stream = FURNACE_HMI_RECORDING_STREAM_RUNTIME_STATS, .enabled = false, .operator_adjustable = false,
         .interval_ms = 60000U, .min_ms = 10000U, .max_ms = 3600000U };
     explorer->recording = r;
 }
@@ -10705,10 +10723,16 @@ static const furnace_hmi_controller_recording_stream_t *recording_stream_at(
 
 static void recording_stream_name(uint8_t stream, char *buffer, size_t capacity)
 {
-    if (stream == FURNACE_HMI_RECORDING_STREAM_TRACE) {
-        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE));
-    } else if (stream == FURNACE_HMI_RECORDING_STREAM_HEALTH) {
-        copy_text_bounded(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH));
+    /* By the controller's stream number (furnace WI-J12-b added 3 to 7). */
+    static const furnace_hmi_ui_string_id_t names[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_HEALTH,
+        FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUTPUTS,
+        FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_PROGRESS, FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_LINK,
+        FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_RUNTIME,
+    };
+
+    if (stream >= FURNACE_HMI_RECORDING_STREAM_TRACE && stream <= sizeof(names) / sizeof(names[0])) {
+        copy_text_bounded(buffer, capacity, ui_string(names[stream - 1U]));
     } else {
         (void)snprintf(buffer, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STREAM_FORMAT),
                        (unsigned int)stream);
@@ -10819,6 +10843,9 @@ static furnace_hmi_ui_string_id_t recording_outcome_text(furnace_hmi_operator_se
 }
 
 /* One stream's row: its interval (keypad) over two columns, its on/off in the third. */
+/* Furnace WI-J12-b: seven streams, two per page, the event log's row and the pager below them. */
+#define OPERATOR_RECORDING_PAGE_SIZE 2U
+
 static bool recording_add_stream(furnace_hmi_operator_screens_t *explorer, lv_obj_t *grid, int index)
 {
     const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, index);
@@ -10851,14 +10878,16 @@ static bool recording_add_stream(furnace_hmi_operator_screens_t *explorer, lv_ob
           .tag_color = OPERATOR_MUTED, .tag_icon = FURNACE_HMI_ICON_PENCIL, .has_tag_icon = changeable,
           .edge = changeable ? OPERATOR_TONE_TILE : OPERATOR_TONE_FLAT,
           .action = OPERATOR_ACTION_SETTINGS_EDIT_RECORDING,
-          .action_value = index, .column = 0U, .row = (uint8_t)index, .column_span = 2U,
+          .action_value = index, .column = 0U, .row = (uint8_t)((unsigned int)index % OPERATOR_RECORDING_PAGE_SIZE),
+          .column_span = 2U,
           .value_font = &furnace_hmi_font_semibold_18 },
         { .label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_STATE),
           .value = ui_string(s->enabled ? FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ON
                                         : FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OFF),
           .caption = toggle_caption, .edge = changeable ? OPERATOR_TONE_TILE : OPERATOR_TONE_FLAT,
           .action = OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING,
-          .action_value = index, .column = 2U, .row = (uint8_t)index,
+          .action_value = index, .column = 2U,
+          .row = (uint8_t)((unsigned int)index % OPERATOR_RECORDING_PAGE_SIZE),
           .value_font = &furnace_hmi_font_semibold_18 },
     };
     return settings_add_cards(explorer, grid, cards, sizeof(cards) / sizeof(cards[0]));
@@ -10875,8 +10904,12 @@ static bool settings_build_recording(furnace_hmi_operator_screens_t *explorer, l
     const bool known = r != NULL && r->valid;
     const uint8_t streams = known ? (r->count < FURNACE_HMI_CONTROLLER_RECORDING_STREAMS
                                          ? r->count : FURNACE_HMI_CONTROLLER_RECORDING_STREAMS) : 0U;
-    const uint8_t rows = (uint8_t)((streams > 0U ? streams : 1U) + 1U);
-    lv_obj_t *grid = create_card_grid(body, 3U, rows < 3U ? 3U : rows);
+    const uint8_t pages = (uint8_t)((streams + OPERATOR_RECORDING_PAGE_SIZE - 1U) / OPERATOR_RECORDING_PAGE_SIZE);
+    const uint8_t rows = (uint8_t)(OPERATOR_RECORDING_PAGE_SIZE + 1U);
+    if (pages == 0U || explorer->recording_page >= pages) {
+        explorer->recording_page = 0U;
+    }
+    lv_obj_t *grid = create_card_grid(body, 3U, rows);
     if (grid == NULL) {
         return false;
     }
@@ -10893,7 +10926,8 @@ static bool settings_build_recording(furnace_hmi_operator_screens_t *explorer, l
             return false;
         }
     }
-    for (uint8_t index = 0U; index < streams; ++index) {
+    const uint8_t first = (uint8_t)(explorer->recording_page * OPERATOR_RECORDING_PAGE_SIZE);
+    for (uint8_t index = first; index < streams && index < first + OPERATOR_RECORDING_PAGE_SIZE; ++index) {
         if (!recording_add_stream(explorer, grid, index)) {
             return false;
         }
@@ -10902,9 +10936,22 @@ static bool settings_build_recording(furnace_hmi_operator_screens_t *explorer, l
         .label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS),
         .value = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_ALWAYS_ON),
         .caption = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS_CAPTION),
-        .edge = OPERATOR_TONE_FLAT, .column = 0U, .row = (uint8_t)(rows - 1U), .column_span = 3U,
-        .value_font = &furnace_hmi_font_semibold_18 };
-    return create_card(explorer, grid, &events) != NULL;
+        .edge = OPERATOR_TONE_FLAT, .column = 0U, .row = (uint8_t)(rows - 1U),
+        .column_span = pages > 1U ? 2U : 3U, .value_font = &furnace_hmi_font_semibold_18 };
+    if (create_card(explorer, grid, &events) == NULL) {
+        return false;
+    }
+    if (pages <= 1U) {
+        return true;
+    }
+    lv_obj_t *pager = create_pager(explorer, grid, explorer->recording_page, pages,
+                                   OPERATOR_ACTION_SETTINGS_RECORDING_PREVIOUS,
+                                   OPERATOR_ACTION_SETTINGS_RECORDING_NEXT, OPERATOR_EDGE_TOP);
+    if (pager == NULL) {
+        return false;
+    }
+    lv_obj_set_grid_cell(pager, LV_GRID_ALIGN_END, 2, 1, LV_GRID_ALIGN_CENTER, (int32_t)(rows - 1U), 1);
+    return true;
 }
 
 static bool settings_build_connections(furnace_hmi_operator_screens_t *explorer, lv_obj_t *body)
@@ -11465,6 +11512,7 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
     }
     if (explorer->page != FURNACE_HMI_OPERATOR_PAGE_SETTINGS || explorer->settings_tab != OPERATOR_SETTINGS_TAB_RECORDING) {
         explorer->recording_tab_shown = false; /* WI-H13: the next opening reads the settings again */
+        explorer->recording_page = 0U;         /* and starts at the first page (WI-J12-b) */
     }
     if (explorer->page != FURNACE_HMI_OPERATOR_PAGE_RUN_HISTORY) {
         explorer->run_history_shown = false; /* WI-H13: likewise the run records */
@@ -13765,6 +13813,18 @@ static void apply_action(
         }
         break;
     }
+    case OPERATOR_ACTION_SETTINGS_RECORDING_PREVIOUS:
+        if (explorer->recording_page > 0U) {
+            --explorer->recording_page;
+        }
+        (void)rebuild_page(explorer);
+        break;
+    case OPERATOR_ACTION_SETTINGS_RECORDING_NEXT:
+        if (explorer->recording_page < UINT8_MAX) {
+            ++explorer->recording_page; /* bounded by the page count when built */
+        }
+        (void)rebuild_page(explorer);
+        break;
     case OPERATOR_ACTION_SETTINGS_TOGGLE_RECORDING: {
         const furnace_hmi_controller_recording_stream_t *s = recording_stream_at(explorer, value);
         if (recording_changeable(explorer, s)) {

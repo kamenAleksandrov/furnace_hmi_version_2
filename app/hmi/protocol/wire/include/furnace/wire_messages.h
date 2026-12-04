@@ -932,7 +932,8 @@ struct furnace_wire_event_history_page {
 struct furnace_wire_diag_config {
 	uint32_t request_id;
 	uint8_t streams_count;
-	struct furnace_wire_recording_stream streams[4U];
+	struct furnace_wire_recording_stream
+		streams[8U]; /* 8 since the 0.18 amendment (WI-J12-b) */
 };
 
 /* The one answer to RECORDING_CHANGE: the settings in effect afterwards (WI-I09-a). */

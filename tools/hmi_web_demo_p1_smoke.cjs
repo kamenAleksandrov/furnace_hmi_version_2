@@ -493,6 +493,13 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card")].map(c => c.tagName + (c.querySelector(".card-tag") ? "+set" : "")).join("|")'), 'BUTTON+set|BUTTON|DIV|DIV|DIV');
     assert.strictEqual(await evaluate('document.querySelector("#content .card.span-2 .card-caption").textContent + "|" + document.querySelectorAll("#content .card-caption")[2].textContent'), 'Allowed: 1 s to 10 min.|Set by engineering; shown only.');
     assert.strictEqual(await evaluate('document.getElementById("content").scrollHeight <= document.getElementById("content").clientHeight + 1'), true);
+    // Furnace WI-J12-b: seven streams, two per page; the pager beside the event log; later pages fit too.
+    assert.strictEqual(await evaluate('document.querySelector("#content .recording-pager .pager-label").textContent'), '1 / 4');
+    await evaluate('recordingPage=1;render()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card-label")].map(e => e.textContent).join("|") + "|" + (document.getElementById("content").scrollHeight <= document.getElementById("content").clientHeight + 1)'), 'Sensor temperaturesSet|Recording|Heater and fan outputsSet|Recording|Event log|true');
+    await evaluate('recordingPage=3;render()');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .card-value")].map(e => e.textContent).join("|")'), 'Every 1 min|Off|Always on');
+    await evaluate('recordingPage=0;render()');
     await evaluate('document.querySelectorAll("#content button.card")[1].click()');
     assert.strictEqual(await evaluate('demoRecording[0].enabled + "|" + document.querySelectorAll("#content .card-value")[1].textContent + "|" + document.querySelector("#content .card.span-2 .card-caption").textContent'), 'false|Off|Applied by the controller.');
     await evaluate('document.querySelector("#content .card.span-2").click()');

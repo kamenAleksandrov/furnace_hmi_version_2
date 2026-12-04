@@ -4110,6 +4110,22 @@ static int recording_lab_checks(const char **failure)
         !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_ON)) {
         return failed(failure, "The labs' controller does not apply a change.", 1221);
     }
+    /* Furnace WI-J12-b: seven streams, two per page; the pager beside the event log. */
+    char pages[24];
+
+    (void)snprintf(pages, sizeof(pages), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAGE_FORMAT), 1U, 4U);
+    if (!furnace_hmi_probe_tree_contains(screens.root, pages) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES)) {
+        return failed(failure, "The Recording tab does not page its streams.", 1222);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, LV_SYMBOL_RIGHT));
+    lv_refr_now(NULL);
+    if (!page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUTPUTS) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS)) {
+        return failed(failure, "The next page does not show the next two streams with the event log.", 1223);
+    }
     return 0;
 }
 

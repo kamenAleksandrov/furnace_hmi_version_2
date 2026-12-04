@@ -105,6 +105,7 @@ There are no accounts or authorization tiers.
   - Sensors gains the "Sensor channels" part (the chamber state, faulted channels by the controller's numbers, excluded channels, a supervisor trip, aged or lost since the start). Its card stays the measurement unless the sensor channels are worse; then it names them, so a trip under a qualified measurement is never shown as fine.
   - A sixth card, **Outputs**, takes the grid's free place: "Heater outputs" (commanded SSR and contactor, a write failure, contactor closes) and "Fan" (command, a Stop's force, failed writes). Without feedback both are UNKNOWN and say "no feedback". Placement is the agent's default, open to the owner.
   - Runtime's "Reset cause" fact becomes the "Watchdog and reset" part (no watchdog yet, the reset cause, unusual when the controller says so), so Runtime keeps eight rows.
+- **Seven recording streams as built (furnace WI-J12-b, wire 0.18 amendment, 2026-12-03, draft):** `DIAG_CONFIG` carries up to 8 streams. Settings > Recording names the furnace's grouped DIAG-08 streams (Sensor temperatures, Heater and fan outputs, Run progress, Link statistics, Runtime statistics) after the trace and health snapshots, two per page with the same three-row layout, the event log's row below them and a pager beside it when there is more than one page. Page size and names are the agent's default, open to the owner.
 - **Still open:** retention (furnace SD-22); the default intervals and bounds (SD-23); export path (SD-25); the record count and trace size (SD-24).
 
 ## Consequences
