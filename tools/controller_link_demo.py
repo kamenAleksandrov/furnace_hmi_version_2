@@ -236,7 +236,7 @@ class Relay:
     def from_controller(self, data: bytes) -> None:
         for msg_type, payload, _ in self.to_hmi_tap.feed(data):
             if msg_type == STATUS and len(payload) >= 39:
-                # Wire format 0.17 STATUS (prefix unchanged since 0.16): id128, u32 x3, measured (i32, enum8, u32), enum8
+                # Wire format 0.18 STATUS (prefix unchanged since 0.16): id128, u32 x3, measured (i32, enum8, u32), enum8
                 # operating_mode, array[8] restrictions (u8 count first), group fault_status,
                 # group start_status (10 bytes), then run_status starting with run_state.
                 faults = 39 + payload[38]
@@ -330,7 +330,7 @@ def main() -> int:
         # 1. connect
         ok = relay.wait_for(current, 20.0)
         t = dict(relay.hmi_trace)
-        record("connect", ok and t.get("proto") == "0.17",
+        record("connect", ok and t.get("proto") == "0.18",
                f"link {t.get('link')}, availability {t.get('availability')}, protocol "
                f"{t.get('proto')}, firmware {t.get('fw')}, client {t.get('client')}")
         if ok:

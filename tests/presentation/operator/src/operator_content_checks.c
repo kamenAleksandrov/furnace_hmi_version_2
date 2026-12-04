@@ -2461,6 +2461,42 @@ static int diagnostics_checks(const char **failure)
         !log_shows(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_CONFIG_14))) {
         return failed(failure, "A clock setting or its refusal is not listed by name.", 925);
     }
+
+    /*
+     * Furnace WI-J12-c: a repeat summary (3) names its source and the changes counted; a storage
+     * write class that fails or works again (34) and a log's lost entries (35) by name.
+     */
+    history_fixture.count = 5U;
+    history_entry(0U, 1U, 4U, 5000U, 3U, 2U, 5U, 3U, 14U, 2U, 40U, 0U);
+    history_entry(1U, 1U, 4U, 4000U, 3U, 3U, 4U, 3U, 12U, (0U << 16) | 1U, 7U, 0U);
+    history_entry(2U, 1U, 4U, 3000U, 34U, 2U, 1U, 3U, 4U, 1U, (uint32_t)-5, 0U);
+    history_entry(3U, 1U, 4U, 2000U, 34U, 0U, 1U, 3U, 4U, 0U, 0U, 0U);
+    history_entry(4U, 1U, 4U, 1000U, 35U, 1U, 2U, 2U, 9U, 12U, 0U, 0U);
+    {
+        char source[64];
+        char fault[96];
+        char saving[96];
+        char store_class[64];
+
+        (void)snprintf(source, sizeof(source), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEAT_SENSOR_FORMAT), 2U);
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT), source, 40U);
+        (void)snprintf(fault, sizeof(fault), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_REPEATS_FORMAT),
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_1), 7U);
+        if (!give_diagnostics() || !log_shows(text) || !log_shows(fault)) {
+            return failed(failure, "A repeat summary does not name its source and the changes counted.", 926);
+        }
+        (void)snprintf(store_class, sizeof(store_class), "%s", furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_4));
+        (void)snprintf(saving, sizeof(saving), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_FAILING_FORMAT), store_class);
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORAGE_OK_FORMAT), store_class);
+        if (!log_shows(saving) || !log_shows(text)) {
+            return failed(failure, "A failing or recovered storage write is not listed by its class.", 927);
+        }
+        (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_LOG_LOST_FORMAT), 12U,
+                       furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_CTRL_LOG_STORE_CLASS_8));
+        if (!log_shows(text)) {
+            return failed(failure, "A log's lost entries are not listed with the log's name.", 928);
+        }
+    }
     return 0;
 }
 
@@ -2562,7 +2598,7 @@ static void health_dashboard_fixture(void)
     health_fixture.boot_count = 7U;
     health_fixture.reset_cause_known = true;
     health_fixture.reset_cause = 0x2U;
-    health_fixture.subsystem_count = 10U;
+    health_fixture.subsystem_count = 14U; /* wire 0.18 (furnace WI-J12) */
     health_fixture.subsystems[0] = (furnace_hmi_controller_subsystem_t){1U, FURNACE_HMI_HEALTH_WARNING, 3U};
     health_fixture.subsystems[1] = (furnace_hmi_controller_subsystem_t){2U, FURNACE_HMI_HEALTH_OK, 0x5U};
     health_fixture.subsystems[2] = (furnace_hmi_controller_subsystem_t){3U, FURNACE_HMI_HEALTH_UNKNOWN, 0U};
@@ -2573,6 +2609,11 @@ static void health_dashboard_fixture(void)
     health_fixture.subsystems[7] = (furnace_hmi_controller_subsystem_t){8U, FURNACE_HMI_HEALTH_OK, 0x201U};
     health_fixture.subsystems[8] = (furnace_hmi_controller_subsystem_t){9U, FURNACE_HMI_HEALTH_OK, 0U};
     health_fixture.subsystems[9] = (furnace_hmi_controller_subsystem_t){10U, FURNACE_HMI_HEALTH_WARNING, 0x01000002U};
+    /* Sensor channels valid; contactor commanded on, 5 closes; the fan's writes failed twice; an unusual reset. */
+    health_fixture.subsystems[10] = (furnace_hmi_controller_subsystem_t){11U, FURNACE_HMI_HEALTH_OK, 0x2U};
+    health_fixture.subsystems[11] = (furnace_hmi_controller_subsystem_t){12U, FURNACE_HMI_HEALTH_UNKNOWN, 0x2U | (5U << 16)};
+    health_fixture.subsystems[12] = (furnace_hmi_controller_subsystem_t){13U, FURNACE_HMI_HEALTH_FAULT, 0x5U | (2U << 16)};
+    health_fixture.subsystems[13] = (furnace_hmi_controller_subsystem_t){14U, FURNACE_HMI_HEALTH_WARNING, 0x6U};
     health_fixture.faults_active = 1U;
     health_fixture.faults_latched = 2U;
     health_fixture.faults_unacknowledged = 3U;
@@ -2588,7 +2629,7 @@ static void health_dashboard_fixture(void)
     conditions_fixture.store_readiness = 3U; /* READY */
     conditions_fixture.link = FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
     conditions_fixture.protocol_known = true;
-    conditions_fixture.protocol_minor = 17U;
+    conditions_fixture.protocol_minor = 18U;
     conditions_fixture.frames_dropped = 2U;
     conditions_fixture.frames_ignored = 1U;
 }
@@ -2606,7 +2647,7 @@ static int health_checks(const char **failure)
     if (!says(text) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_FAULTS_FORMAT, 1U))) {
         return failed(failure, "The overall state or the fault counts are not shown.", 1101);
     }
-    for (furnace_hmi_ui_string_id_t s = FURNACE_HMI_UI_STRING_HEALTH_SECTION_1; s <= FURNACE_HMI_UI_STRING_HEALTH_SECTION_5;
+    for (furnace_hmi_ui_string_id_t s = FURNACE_HMI_UI_STRING_HEALTH_SECTION_1; s <= FURNACE_HMI_UI_STRING_HEALTH_SECTION_6;
          s++) {
         if (furnace_hmi_probe_card_with_text(device_body(), furnace_hmi_ui_string(s)) == NULL) {
             return failed(failure, "A section of the dashboard is missing.", 1102);
@@ -2624,7 +2665,7 @@ static int health_checks(const char **failure)
         !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT, 2U))) {
         return failed(failure, "Sensors or Maintenance do not show the measurement or the service hours.", 1105);
     }
-    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT), 0U, 17U);
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT), 0U, 18U);
     if (!says(text)) {
         return failed(failure, "Communication does not show this display's connection.", 1106);
     }
@@ -2656,9 +2697,48 @@ static int health_checks(const char **failure)
     if (!says(text) || !says("0x2")) {
         return failed(failure, "Runtime does not show the uptime or the reset cause.", 1111);
     }
+    /* Wire 0.18 (furnace WI-J12): the watchdog row with this start's reset cause, in place of the fact. */
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_RESET_UNUSUAL_FORMAT), 0x2U);
+    if (!page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_14) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_WATCHDOG_NONE) ||
+        !says(text)) {
+        return failed(failure, "Runtime does not show the watchdog with an unusual reset.", 1132);
+    }
     if (!section_back() || furnace_hmi_probe_card_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1)) == NULL) {
         return failed(failure, "Back does not return to the dashboard.", 1112);
     }
+
+    /* Outputs: its worst part on the card; commanded outputs, contactor closes, failed fan writes, no feedback. */
+    if (!says(part_state(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_13, FURNACE_HMI_UI_STRING_HEALTH_STATE_3))) {
+        return failed(failure, "The Outputs card does not name its worst part.", 1133);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_COMMANDED_FORMAT),
+                   furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_OFF), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_ON));
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_6) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_12) ||
+        !says(text) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_ACTUATOR_CLOSES_FORMAT, 5U)) ||
+        !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_FAN_FAILURES_FORMAT, 2U)) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_NO_FEEDBACK)) {
+        return failed(failure, "Outputs does not decode the heater outputs and the fan.", 1134);
+    }
+    (void)section_back();
+
+    /* Sensors: the controller's sensor channels; a trip under a qualified measurement is never shown as fine. */
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_11) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_STATE_2)) {
+        return failed(failure, "Sensors does not show the controller's sensor channels.", 1135);
+    }
+    (void)section_back();
+    health_fixture.subsystems[10] = (furnace_hmi_controller_subsystem_t){11U, FURNACE_HMI_HEALTH_FAULT,
+                                                                         0x2U | (0x8U << 8) | (1UL << 24)};
+    if (!give_health() || !says(part_state(FURNACE_HMI_UI_STRING_HEALTH_SUBSYSTEM_11, FURNACE_HMI_UI_STRING_HEALTH_STATE_3))) {
+        return failed(failure, "A sensor-channel fault under a qualified measurement leaves the Sensors card fine.", 1136);
+    }
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_FAULTED_FORMAT), "3");
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_1) || !page_says(FURNACE_HMI_UI_STRING_HEALTH_SENSORS_TRIPPED) ||
+        !says(text)) {
+        return failed(failure, "Sensors does not decode a trip and the faulted channels.", 1137);
+    }
+    (void)section_back();
+    health_fixture.subsystems[10] = (furnace_hmi_controller_subsystem_t){11U, FURNACE_HMI_HEALTH_OK, 0x2U};
 
     /* Communication: the controller's view of the link apart from this display's. */
     (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_LINK_DETAIL_FORMAT), 2U, 0U, 0U, 1U);
@@ -3470,6 +3550,91 @@ static int program_check_checks(const char **failure)
     return 0;
 }
 
+/*
+ * WI-A06 slice 3 (owner 2026-12-03, HMI-A06-STORED-PREVIEW): a stored program's Heating durations
+ * and graph come from the controller's check when it opens, "Checking with the controller…"
+ * until the answer; never from durations the HMI derives or stores. "Stored one" is stored with
+ * 50 min for its Heating stage; the controller plans 97 min (5820 s from 23.0 C at 1.0 C/min).
+ */
+static int stored_preview_checks(const char **failure)
+{
+    static const int32_t one[] = {120};
+    furnace_hmi_program_draft_t draft;
+    static furnace_hmi_program_check_t answered;
+    char planned[32];
+    char stored[32];
+
+    (void)memset(&library, 0, sizeof(library));
+    program_of_targets(0U, 50U, "Stored one", one, 1U, 0);
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        !furnace_hmi_operator_screens_set_program_limits(&screens, &fixture_limits, &fixture_reference)) {
+        return failed(failure, "The library or the limits could not be given.", 1090);
+    }
+    furnace_hmi_probe_settle();
+    screens.program_editor_active = false;
+    screens.staged_program = UINT8_MAX; /* no draft of an earlier check left open */
+    screens.staged_session_active = false;
+    screens.program_checker = NULL;
+    (void)snprintf(planned, sizeof(planned), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES), 97L);
+    (void)snprintf(stored, sizeof(stored), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_MINUTES), 50L);
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1091);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Stored one"));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING)) {
+        return failed(failure, "A stored program's graph does not say it waits for the controller's check.", 1092);
+    }
+    if (!furnace_hmi_operator_screens_take_program_check(&screens, &draft) || draft.stage_count != 1U ||
+        draft.stages[0].kind != FURNACE_HMI_PROGRAM_CHECK_STAGE_HEATING || draft.stages[0].target_decicelsius != 1200 ||
+        draft.stages[0].rate_decicelsius_per_min != 10 || strcmp(draft.name, "Stored one") != 0 ||
+        draft.fill_stage != FURNACE_HMI_PROGRAM_CHECK_NO_FILL) {
+        return failed(failure, "Opening a stored program does not hand it to the controller's check.", 1093);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VIEW_STAGES)));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_STAGES || page_has(stored) ||
+        !page_has(furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VALUE_PENDING))) {
+        return failed(failure, "A stored Heating stage shows a duration the controller has not planned.", 1094);
+    }
+    ++checks_asked;
+    (void)memset(&answered, 0, sizeof(answered));
+    answered.asked = checks_asked;
+    answered.state = (uint8_t)FURNACE_HMI_PROGRAM_CHECK_ANSWERED;
+    answered.answer_known = true;
+    simulated_check(&draft, &fixture_limits, &fixture_reference, checks_asked, &answered.answer);
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true) || !page_has(planned) ||
+        page_has(stored)) {
+        return failed(failure, "A stored Heating stage does not show the controller's planned duration.", 1095);
+    }
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, false) || page_has(planned)) {
+        return failed(failure, "An answer of another draft is shown as the stored program's plan.", 1096);
+    }
+    if (!furnace_hmi_operator_screens_set_program_check(&screens, &answered, true)) {
+        return failed(failure, "The answer could not be given again.", 1097);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK)));
+    furnace_hmi_probe_settle();
+    if (screens.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_DETAIL || page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING) ||
+        furnace_hmi_operator_screens_take_program_check(&screens, &draft)) {
+        return failed(failure, "A planned stored program still waits, or is handed to the check again.", 1098);
+    }
+
+    /* The labs answer at once: the plan is shown as the page opens. */
+    screens.program_checker = lab_checker;
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS)) {
+        return failed(failure, "Programs could not be shown.", 1099);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, "Stored one"));
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_VIEW_STAGES)));
+    furnace_hmi_probe_settle();
+    if (!page_has(planned) || page_has(stored) || page_says(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHECKING)) {
+        return failed(failure, "The labs' stored program does not show the plan at once.", 1100);
+    }
+    screens.program_checker = NULL;
+    return 0;
+}
+
 static int limits_checks(const char **failure)
 {
     static const int32_t one[] = {120};
@@ -3610,7 +3775,11 @@ static int limits_checks(const char **failure)
         return failed(failure, "The reference is offered for change during execution.", 1016);
     }
     const int unusual = unusual_limits_checks(failure);
-    return unusual != 0 ? unusual : program_check_checks(failure);
+    if (unusual != 0) {
+        return unusual;
+    }
+    const int check = program_check_checks(failure);
+    return check != 0 ? check : stored_preview_checks(failure);
 }
 
 /* 2026-11-23T12:00:59.999Z, a Monday: the controller's time in the clock check. */
@@ -4065,6 +4234,22 @@ static int recording_lab_checks(const char **failure)
     if (!no_request() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_APPLIED) ||
         !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TURN_ON)) {
         return failed(failure, "The labs' controller does not apply a change.", 1221);
+    }
+    /* Furnace WI-J12-b: seven streams, two per page; the pager beside the event log. */
+    char pages[24];
+
+    (void)snprintf(pages, sizeof(pages), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PAGE_FORMAT), 1U, 4U);
+    if (!furnace_hmi_probe_tree_contains(screens.root, pages) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES)) {
+        return failed(failure, "The Recording tab does not page its streams.", 1222);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, LV_SYMBOL_RIGHT));
+    lv_refr_now(NULL);
+    if (!page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TEMPERATURES) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_OUTPUTS) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_TRACE) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RECORDING_EVENTS)) {
+        return failed(failure, "The next page does not show the next two streams with the event log.", 1223);
     }
     return 0;
 }
