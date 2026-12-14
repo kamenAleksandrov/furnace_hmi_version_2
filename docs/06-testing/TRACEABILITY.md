@@ -173,6 +173,16 @@ unknown clock's placeholder, the year limits and an out-of-range answer
 (`test_g_controller_clock`).
 This does not establish a hardware clock (furnace HW-BLOCK-013) or a time zone other than UTC.
 
+## Paired workflow evidence · 2026-12-14
+
+Firmware WI-I01 and WI-H07, HMI `ed8a7be` with controller `239ee46` over the
+simulated serial link. Client 14/14 and operator 9/9 passed, no skips.
+This includes the seven-stream recording check, W6b recurring quality fault
+under a Continue cover and W10 link loss with reconnection. See the 14 December
+entry in `docs/09-progress/STATUS.md` for provenance and the limitation of
+the earlier #44 and #46 reports. Existing reconnect coverage does not prove
+every TEST-011 safeguard. HMI-COVER-FAULT-LIST and physical integration remain open.
+
 ## Operator workflow evidence - 2026-11-24 (Phase 21 M21-8, draft)
 
 **Fact:** furnace WI-H07's host workflows through the HMI's own screens against the controller:

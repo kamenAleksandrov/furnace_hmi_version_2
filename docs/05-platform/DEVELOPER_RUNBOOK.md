@@ -339,21 +339,62 @@ per change of link state and once a second. Without the script, the HMI opens
 `/tmp/furnace-hmi-controller-link`, or the device given with
 `--controller_link_port=<path>` (for example a USB serial port).
 
-The operator workflows (Phase 21 M21-5) run against the same controller program, built with
-its scenario channel (furnace firmware PR #53 until it is merged). A headless test program
-drives the HMI's controller link and command mailbox; the controller's faults are injected
-through the scenario channel:
+#### Paired host workflows (WI-I01 and WI-H07)
+
+**SIMULATION ONLY.** The client suite exercises the command mailbox and link.
+The operator suite drives the screens on a memory display and uses a relay
+to simulate link loss. Twister builds these two suites without executing
+them. Run the workflow checker separately for each.
+
+Use the active WSL west workspace and pinned LVGL checkout described above.
+Set `FURNACE_HMI_DIR` and `FURNACE_FW_DIR` to the clean checkouts to test.
+The codec manifest identifies the source of the shared files. Record the
+actual controller checkout separately, even when the codec bytes match.
+Use a fresh output directory so the command cannot reuse older executables.
 
 ```bash
-west build -p always -b native_sim -d ~/work/hmi-build/workflows <hmi>/tests/zephyr/controller_workflows
-python3 <hmi>/tools/controller_workflow_check.py \
-  --controller ~/work/hmi-build/controller/zephyr/zephyr.exe \
-  --workflows ~/work/hmi-build/workflows/zephyr/zephyr.exe
+(
+  set -eu
+  h=${FURNACE_HMI_DIR:?set the HMI checkout}
+  f=${FURNACE_FW_DIR:?set the firmware checkout}
+  lvgl="$HOME/work/hmi-deps/lvgl"
+  cd "$f"
+  out=$(mktemp -d)
+  echo "Paired evidence in $out"
+  inputs() {
+    for repo in "$f" "$h" "$lvgl"; do
+      git -C "$repo" rev-parse HEAD
+      status=$(git -C "$repo" status --porcelain)
+      test -z "$status" || { echo "Dirty checkout $repo" >&2; return 1; }
+    done
+  }
+  inputs > "$out/revisions.txt"
+  python3 "$h/tools/sync_controller_wire.py" --check
+  west build -b native_sim -d "$out/controller" "$f/tests/sim/link_pty"
+  west build -b native_sim -d "$out/client" "$h/tests/zephyr/controller_workflows"
+  west build -b native_sim -d "$out/operator" "$h/tests/zephyr/operator_workflows" \
+    -- -DZEPHYR_EXTRA_MODULES="$lvgl"
+  cd "$out"
+  sha256sum {controller,client,operator}/zephyr/zephyr.exe > binaries.sha256
+  failed=0
+  for suite in client operator; do
+    python3 "$h/tools/controller_workflow_check.py" --suite "$suite" \
+      --controller "$out/controller/zephyr/zephyr.exe" \
+      --workflows "$out/$suite/zephyr/zephyr.exe" > "$suite-run.log" 2>&1 || failed=1
+    cat "$suite-run.log"
+  done
+  inputs > after.txt
+  diff -u revisions.txt after.txt
+  sha256sum -c binaries.sha256
+  exit "$failed"
+)
 ```
 
-It prints each command's outcome and the Ztest result, and exits non-zero on a failure. The
-two programs run in real time (`CONFIG_NATIVE_SIM_SLOWDOWN_TO_REAL_TIME`), and both
-pseudo-terminals are set to raw mode.
+Record both suite summaries, skipped cases, failures, revisions and executable
+hashes. The runner uses real time. The operator relay drops traffic deliberately
+while held. Check that the reconnect case passes and the relay reports no error.
+These results cover the host pair only. A successful demonstration or codec
+check alone cannot establish that the screen workflows passed.
 
 ## HMI fonts and icons
 
