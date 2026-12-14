@@ -60,6 +60,8 @@ typedef struct {
 /** One operator command as plain data (ADR-0003); fields beyond the kind's are ignored. */
 typedef struct {
     furnace_hmi_command_kind_t kind;
+    /** Local only. For Start and Confirm, the connection on which the operator tapped. */
+    uint32_t start_generation;
     /** Retarget, length, Pause, Resume, Continue, Stop: the run the operator sees. */
     uint32_t run_id;
     /** Manual Start and retarget, in 0.1 °C and 0.1 °C/min. */
@@ -259,6 +261,9 @@ typedef struct {
 
 /** True for the kinds that use the Stop slot. */
 bool furnace_hmi_command_is_stop(furnace_hmi_command_kind_t kind);
+
+/** Commands that need an explicit tap on the current connection. */
+bool furnace_hmi_command_is_start(furnace_hmi_command_kind_t kind);
 
 #ifdef __cplusplus
 }

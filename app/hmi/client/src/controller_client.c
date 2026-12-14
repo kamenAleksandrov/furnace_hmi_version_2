@@ -125,6 +125,9 @@ static void changed(furnace_hmi_controller_client_t *c)
 static void set_link(furnace_hmi_controller_client_t *c, furnace_hmi_link_state_t link)
 {
     if (c->observation.link != link) {
+        if (c->observation.link == FURNACE_HMI_LINK_CONNECTED) {
+            ++c->observation.start_generation;
+        }
         c->observation.link = link;
         changed(c);
     }
@@ -272,6 +275,12 @@ static void refresh(furnace_hmi_controller_client_t *c)
 }
 
 /* ---- operator commands (M21-5; plan, M21-5 design) ---------------------------------------- */
+
+bool furnace_hmi_command_is_start(furnace_hmi_command_kind_t kind)
+{
+    return kind == FURNACE_HMI_COMMAND_PROGRAM_START || kind == FURNACE_HMI_COMMAND_MANUAL_START ||
+           kind == FURNACE_HMI_COMMAND_START_CONFIRM;
+}
 
 bool furnace_hmi_command_is_stop(furnace_hmi_command_kind_t kind)
 {
@@ -1028,6 +1037,23 @@ static bool command_rejected(furnace_hmi_controller_client_t *c, uint32_t reques
  * link synchronizes (HELLO_ACK has confirmed the session; review F4), and waits
  * through a silent link for at most FURNACE_HMI_CLIENT_STOP_PATIENCE_MS.
  */
+/* Recheck the screen's intent against the latest received data at dispatch and
+ * throughout delivery. STATUS can announce a replacement before its details arrive. */
+static bool confirmation_current(const furnace_hmi_controller_observation_t *o,
+                                 const furnace_hmi_command_t *cmd)
+{
+    const furnace_hmi_controller_start_proposal_t *p = &o->start_proposal;
+
+    return p->state == FURNACE_HMI_PROPOSAL_OPEN &&
+           p->measured_validity == FURNACE_HMI_CONTROLLER_MEASURED_VALID &&
+           furnace_hmi_controller_temperature_validity(o) == FURNACE_HMI_VALUE_VALIDITY_CURRENT &&
+           !(o->start_transaction_id == p->transaction_id &&
+             o->start_proposal_revision > p->proposal_revision) &&
+           cmd->transaction_id == p->transaction_id && cmd->proposal_revision == p->proposal_revision &&
+           cmd->program_id == p->program_id && cmd->program_revision == p->program_revision &&
+           cmd->proposed_stage == p->proposed_stage;
+}
+
 static void on_command_time(furnace_hmi_controller_client_t *c)
 {
     const furnace_hmi_link_state_t link = c->observation.link;
@@ -1052,6 +1078,12 @@ static void on_command_time(furnace_hmi_controller_client_t *c)
             if (stop && elapsed(c->now_ms, since, FURNACE_HMI_CLIENT_STOP_PATIENCE_MS)) {
                 unresolve(c, stop, FURNACE_HMI_COMMAND_UNRESOLVED_LINK_LOST);
             }
+            continue;
+        }
+        if (o->kind == FURNACE_HMI_COMMAND_START_CONFIRM &&
+            !confirmation_current(&c->observation, &delivery_of(c, stop)->command)) {
+            /* The first send may have taken effect. Never infer a refusal or retry on recovery. */
+            unresolve(c, stop, FURNACE_HMI_COMMAND_UNRESOLVED_NO_ANSWER);
             continue;
         }
         if (!elapsed(c->now_ms, since, retry_ms)) {
@@ -1098,7 +1130,11 @@ furnace_hmi_command_local_t furnace_hmi_controller_client_submit(
     if (command->kind <= FURNACE_HMI_COMMAND_NONE || command->kind >= FURNACE_HMI_COMMAND_COUNT ||
         (command->kind == FURNACE_HMI_COMMAND_PROGRAM_SAVE && !save_encodable(command))) {
         refusal = FURNACE_HMI_COMMAND_LOCAL_INVALID;
-    } else if (c->observation.link != FURNACE_HMI_LINK_CONNECTED) {
+    } else if (c->observation.link != FURNACE_HMI_LINK_CONNECTED ||
+               (furnace_hmi_command_is_start(command->kind) &&
+                command->start_generation != c->observation.start_generation) ||
+               (command->kind == FURNACE_HMI_COMMAND_START_CONFIRM &&
+                !confirmation_current(&c->observation, command))) {
         refusal = FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT;
     } else if (o->state == FURNACE_HMI_COMMAND_PENDING) {
         refusal = FURNACE_HMI_COMMAND_LOCAL_BUSY;
@@ -1415,6 +1451,11 @@ static void on_status(furnace_hmi_controller_client_t *c, const struct furnace_w
         o->clock_at_ms = c->now_ms;
     }
     proposal_from_status(c, &s->start);
+    /* A second STATUS in this same poll could already report recovery. */
+    if (o->command.kind == FURNACE_HMI_COMMAND_START_CONFIRM &&
+        o->temperature_validity != FURNACE_HMI_CONTROLLER_MEASURED_VALID) {
+        unresolve(c, false, FURNACE_HMI_COMMAND_UNRESOLVED_NO_ANSWER);
+    }
     c->last_status_ms = c->now_ms;
     changed(c);
     if (o->link == FURNACE_HMI_LINK_SILENT) {

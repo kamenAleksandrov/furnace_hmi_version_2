@@ -650,6 +650,14 @@ static void library_and_start(void)
            "the estimate, the acknowledgement and the warnings");
     EXPECT(s.start_pending_transaction_id == 12U && s.start_pending_revision == 2U, "STATUS's open transaction");
 
+    /* Verifies: REQ-FUN-021, TEST-011. */
+    o.temperature_validity = FURNACE_HMI_CONTROLLER_MEASURED_STALE;
+    map();
+    EXPECT(!s.start_proposal.measured_valid, "stale telemetry overrides the proposal reading");
+    o.temperature_validity = FURNACE_HMI_CONTROLLER_MEASURED_VALID;
+    map();
+    EXPECT(s.start_proposal.measured_valid, "the current proposal is available again");
+
     o.start_proposal.measured_validity = 0U;
     o.start_state = 4U; /* CONSUMED */
     map();

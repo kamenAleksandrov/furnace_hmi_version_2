@@ -141,6 +141,8 @@ typedef struct {
  */
 typedef struct {
     furnace_hmi_link_state_t link;
+    /** Local only. Advances whenever a connected interval ends, even for the same peer. */
+    uint32_t start_generation;
     /** CURRENT only when the link is CONNECTED; STALE when kept data is overdue. */
     furnace_hmi_state_availability_t availability;
     /** Milliseconds since the newest STATUS; FURNACE_HMI_CONTROLLER_AGE_NONE before one. */

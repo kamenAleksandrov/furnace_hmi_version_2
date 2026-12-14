@@ -1302,6 +1302,7 @@ static furnace_hmi_command_local_t submit(furnace_hmi_command_kind_t kind, uint3
 {
     const furnace_hmi_command_t command = {
         .kind = kind,
+        .start_generation = obs()->start_generation,
         .run_id = 77U,
         .target_decicelsius = 600,
         .rate_decicelsius_per_min = 20,
@@ -2755,6 +2756,114 @@ static void program_start_accepted(void)
            "accepted: the run started");
     EXPECT(obs()->start_proposal.state == FURNACE_HMI_PROPOSAL_NONE, "no proposal");
     end();
+}
+
+/* Verifies: REQ-FUN-018, REQ-FUN-019, REQ-FUN-021, TEST-011. */
+static void start_requires_current_intent(void)
+{
+    const furnace_hmi_command_t confirm = {
+        .kind = FURNACE_HMI_COMMAND_START_CONFIRM, .transaction_id = 5U, .program_id = 11U,
+        .program_revision = 2U, .proposal_revision = 1U, .proposed_stage = 1U,
+        .accepted_duration_s = 4999U};
+    const furnace_hmi_command_t start = start_command();
+    size_t mark;
+
+    begin_commands("cooling is not a Start action");
+    mark = fx.sent_count;
+    for (int32_t temperature = 1400; temperature >= 200; temperature -= 100) {
+        send_status(++status_sequence, temperature, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+        advance(200U);
+    }
+    EXPECT(obs()->temperature_decicelsius == 200 && fx.sent_count < SENT_CAPACITY &&
+               sent_since(mark, FURNACE_WIRE_MSG_START_REQUEST) == 0U &&
+               sent_since(mark, FURNACE_WIRE_MSG_START_CONFIRM) == 0U &&
+               sent_since(mark, FURNACE_WIRE_MSG_MANUAL_START) == 0U, "cooling sends nothing");
+    end();
+
+    propose("Confirm queued before a change");
+    mark = fx.sent_count;
+    send_status(++status_sequence, 700, FURNACE_HMI_CONTROLLER_MEASURED_STALE, SESSION_A);
+    advance(10U);
+    EXPECT(submit_command(&confirm, 2U) == FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT, "stale reading");
+    keep_current(200U);
+    fx.status_start.transaction_id = 5U;
+    fx.status_start.proposal_revision = 2U;
+    fx.status_start.state = START_STATE_PENDING;
+    keep_current(200U);
+    EXPECT(submit_command(&confirm, 3U) == FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT, "newer STATUS");
+    send_start_proposal(0U, 5U, 2U, 2U);
+    EXPECT(submit_command(&confirm, 4U) == FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT, "old revision");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_START_CONFIRM) == 0U, "no late tap sent");
+    end();
+
+    propose("Confirm loses its measurement before a retry");
+    EXPECT(submit_command(&confirm, 2U) == FURNACE_HMI_COMMAND_LOCAL_NONE, "initial Confirm");
+    mark = fx.sent_count;
+    send_status(++status_sequence, 700, FURNACE_HMI_CONTROLLER_MEASURED_STALE, SESSION_A);
+    /* Both frames can arrive before the next delivery tick. */
+    send_status(++status_sequence, 700, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+    advance(10U);
+    keep_current(3200U);
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_START_CONFIRM) == 0U &&
+               obs()->command.state == FURNACE_HMI_COMMAND_UNRESOLVED, "no retry after recovery");
+    end();
+
+    for (unsigned int i = 0U; i < 2U; ++i) {
+        for (unsigned int restart = 0U; restart < 3U; ++restart) {
+            if (i == 0U) {
+                begin_commands("Start outstanding at interruption");
+                EXPECT(submit_command(&start, 1U) == FURNACE_HMI_COMMAND_LOCAL_NONE, "initial Start");
+            } else {
+                propose("Confirm outstanding at interruption");
+                EXPECT(submit_command(&confirm, 2U) == FURNACE_HMI_COMMAND_LOCAL_NONE, "initial Confirm");
+            }
+            mark = fx.sent_count;
+            if (restart == 0U) {
+                /* Same-ID delivery attempts before silence is detected are still in-session. */
+                advance(3200U);
+                mark = fx.sent_count;
+                EXPECT(submit_command(&start, 3U) == FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT, "offline");
+            } else if (restart == 1U) {
+                const furnace_hmi_controller_client_config_t config = fx.client.config;
+                furnace_hmi_controller_client_init(&fx.client, &config, fx.now);
+                advance(0U);
+            }
+            if (restart == 2U) {
+                synchronize(SESSION_B, 1U);
+                for (uint32_t seq = 2U; seq < 19U; ++seq) {
+                    send_status(seq, 700, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_B);
+                    advance(200U);
+                }
+            } else {
+                if (restart == 0U) {
+                    send_hello_ack(HELLO_OK, SESSION_A);
+                    advance(10U);
+                    send_status(++status_sequence, 700, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+                    send_fault_list(obs()->snapshot_request_id, status_sequence, 0U, 0U, 0U);
+                    send_snapshot_end(obs()->snapshot_request_id, status_sequence, 3U, 5U);
+                    advance(10U);
+                } else {
+                    synchronize(SESSION_A, ++status_sequence);
+                }
+                keep_current(3400U);
+            }
+            if (restart != 1U) {
+                /* A tap handed to the link thread before the interruption arrives late. */
+                EXPECT(submit_command(i == 0U ? &start : &confirm, 4U) ==
+                           FURNACE_HMI_COMMAND_LOCAL_NOT_CURRENT, "old handoff refused");
+            }
+            EXPECT(obs()->link == FURNACE_HMI_LINK_CONNECTED && fx.sent_count < SENT_CAPACITY &&
+                       sent_since(mark, FURNACE_WIRE_MSG_START_REQUEST) == 0U &&
+                       sent_since(mark, FURNACE_WIRE_MSG_START_CONFIRM) == 0U,
+                   "reconnection or restart never replays Start or Confirm");
+            furnace_hmi_command_t fresh = start;
+            fresh.start_generation = obs()->start_generation;
+            EXPECT(submit_command(&fresh, 5U) == FURNACE_HMI_COMMAND_LOCAL_NONE &&
+                       sent_since(mark, FURNACE_WIRE_MSG_START_REQUEST) == 1U,
+                   "a fresh explicit Start can be sent");
+            end();
+        }
+    }
 }
 
 static void program_start_proposed_and_confirmed(void)
@@ -4604,6 +4713,7 @@ int controller_client_tests_run(void)
     settings_read_when_missing();
     unresolved_change_reads_settings();
     program_start_accepted();
+    start_requires_current_intent();
     program_start_proposed_and_confirmed();
     proposal_invalidated();
     proposal_cancelled();

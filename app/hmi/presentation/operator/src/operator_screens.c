@@ -12980,6 +12980,12 @@ static bool start_is_this_displays(const furnace_hmi_dashboard_state_t *state, u
  * the temperature is not valid. Shown also for a proposal that came after its Start became
  * unresolved; the HMI never cancels one by itself.
  */
+static bool proposal_superseded(const furnace_hmi_dashboard_state_t *state)
+{
+    return state->start_pending_transaction_id == state->start_proposal.transaction_id &&
+           state->start_pending_revision > state->start_proposal.proposal_revision;
+}
+
 static bool open_proposal(furnace_hmi_operator_screens_t *explorer)
 {
     /* Eighteen skipped stages, in any language, fit (M21-7b review). */
@@ -12998,11 +13004,18 @@ static bool open_proposal(furnace_hmi_operator_screens_t *explorer)
     explorer->proposal_open = true;
     explorer->proposal_shown_transaction = p->transaction_id;
     explorer->proposal_shown_revision = p->proposal_revision;
+    explorer->proposal_shown_live = explorer->state->availability == FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
+    explorer->proposal_shown_valid = p->measured_valid;
+    explorer->proposal_shown_superseded = proposal_superseded(explorer->state);
     explorer->proposal_shown_remaining_s = p->remaining_curing_s;
     (void)snprintf(title, sizeof(title), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_START_PROPOSAL_TITLE_FORMAT),
                    start_program_name(explorer, p->program_id));
     bool built = panel_text(dialog, title, &furnace_hmi_font_semibold_20, OPERATOR_TEXT) != NULL;
-    if (p->measured_valid) {
+    if (!explorer->proposal_shown_live) {
+        copy_text_bounded(line, sizeof(line), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_ALERT_LINK_LOST_DETAIL));
+    } else if (explorer->proposal_shown_superseded) {
+        copy_text_bounded(line, sizeof(line), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_START_REASON_10));
+    } else if (p->measured_valid) {
         format_decicelsius(p->measured_decicelsius, value, sizeof(value));
         (void)snprintf(line, sizeof(line), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_START_PROPOSAL_MEASURED_FORMAT),
                        value, (unsigned int)p->proposed_stage + 1U);
@@ -13010,7 +13023,7 @@ static bool open_proposal(furnace_hmi_operator_screens_t *explorer)
         copy_text_bounded(line, sizeof(line), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_START_PROPOSAL_MEASURED_INVALID));
     }
     built = built && panel_text(dialog, line, &furnace_hmi_font_regular_14,
-                                p->measured_valid ? OPERATOR_TEXT : OPERATOR_THEME_AMBER_TEXT) != NULL;
+                                p->measured_valid && !explorer->proposal_shown_superseded ? OPERATOR_TEXT : OPERATOR_THEME_AMBER_TEXT) != NULL;
     if (p->skipped_count > 0U) {
         size_t used = 0U;
         items[0] = '\0';
@@ -13069,7 +13082,7 @@ static bool open_proposal(furnace_hmi_operator_screens_t *explorer)
     }
     size_dialog_button(cancel);
     size_dialog_button(confirm);
-    if (!p->measured_valid) {
+    if (!p->measured_valid || explorer->proposal_shown_superseded) {
         lv_obj_add_state(confirm, LV_STATE_DISABLED);
     }
     return true;
@@ -13138,7 +13151,10 @@ static void follow_start(furnace_hmi_operator_screens_t *explorer)
                                   OPERATOR_ACTION_CLOSE_MODAL, NULL, OPERATOR_TONE_PRIMARY);
             }
         } else if (p->transaction_id != explorer->proposal_shown_transaction ||
-                   p->proposal_revision != explorer->proposal_shown_revision) {
+                   p->proposal_revision != explorer->proposal_shown_revision ||
+                   (state->availability == FURNACE_HMI_STATE_AVAILABILITY_CURRENT) != explorer->proposal_shown_live ||
+                   p->measured_valid != explorer->proposal_shown_valid ||
+                   proposal_superseded(state) != explorer->proposal_shown_superseded) {
             /* A changed proposal is shown as it now is (a new revision must be confirmed). */
             explorer->modal_note[0] = '\0';
             (void)open_proposal(explorer);
@@ -13296,7 +13312,7 @@ static void answer_proposal(furnace_hmi_operator_screens_t *explorer, operator_a
     if (action == OPERATOR_ACTION_PROPOSAL_CANCEL) {
         change.kind = FURNACE_HMI_OPERATOR_REQUEST_START_CANCEL;
     } else {
-        if (!p->measured_valid) {
+        if (!p->measured_valid || proposal_superseded(state)) {
             return;
         }
         change.kind = FURNACE_HMI_OPERATOR_REQUEST_START_CONFIRM;
@@ -14660,6 +14676,7 @@ static void action_callback(lv_event_t *event)
 static void normalize_observation_validity(furnace_hmi_dashboard_state_t *state)
 {
     if (state->availability == FURNACE_HMI_STATE_AVAILABILITY_CURRENT) { return; }
+    state->start_proposal.measured_valid = false;
     const furnace_hmi_value_validity_t validity = state->availability == FURNACE_HMI_STATE_AVAILABILITY_STALE
         ? FURNACE_HMI_VALUE_VALIDITY_STALE : FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE;
     furnace_hmi_i32_value_t *values[] = { &state->current_temperature_c, &state->target_temperature_c,
@@ -14953,6 +14970,8 @@ bool furnace_hmi_operator_screens_update(furnace_hmi_operator_screens_t *explore
     const uint8_t alert = alert_for_transition(explorer, state);
     if (!update_observation(explorer, state)) { return false; }
     follow_modals(explorer);
+    /* Keep the disabled proposal and its warning visible on loss of telemetry. */
+    if (alert == OPERATOR_ALERT_LINK_LOST && explorer->proposal_open) { return true; }
     if (alert != OPERATOR_ALERT_NONE) {
         if (explorer->decision_open) {
             /* A fault waits for the panel; the panel itself shows a lost link (no countdown, no commands). */

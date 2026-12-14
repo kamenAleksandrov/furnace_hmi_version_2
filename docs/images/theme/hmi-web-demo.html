@@ -1903,10 +1903,10 @@ function leaveFaultedRun(){if(demoRun&&demoRun.phase==='cooling'){mainPage='home
 // it takes the controller's state as it is now (the run kept going) and replays no command.
 function setLinkLost(lost){
  if(demoLinkLost===lost)return;demoLinkLost=lost;demoFixtures.device=lost?'stale':'current';
- if(lost){linkLostMinutes=0;controllerEvent('UI_LAB_SOURCE_HMI','UI_LAB_EVENT_LINK_LOST','UI_LAB_EVENT_DETECTED');logEvent('link-lost');render();updateExpoControls();showControllerAlert('link-lost');return;}
+ if(lost){linkLostMinutes=0;controllerEvent('UI_LAB_SOURCE_HMI','UI_LAB_EVENT_LINK_LOST','UI_LAB_EVENT_DETECTED');logEvent('link-lost');render();updateExpoControls();if(proposalShown())showProposal();else showControllerAlert('link-lost');return;}
  const caught=linkLostMinutes;linkLostMinutes=0;controllerEvent('UI_LAB_SOURCE_HMI','UI_LAB_EVENT_LINK_RESTORED','UI_LAB_EVENT_DETECTED');logEvent('link-restored');
  if(demoRun&&caught>0)advanceDemo(caught);else render();updateExpoControls();
- if($('message').open&&$('message').dataset.alert==='link-lost')showControllerAlert('link-restored');
+ if(proposalShown())showProposal();else if($('message').open&&$('message').dataset.alert==='link-lost')showControllerAlert('link-restored');
 }
 const demoRecent=[1,0];
 // Fan speed with the language's thousands grouping (catalogue formats, as in the LVGL lab).
@@ -1980,20 +1980,21 @@ function showProposal(){
  if(!proposalGuard){dialog.addEventListener('cancel',e=>{if(proposalShown())e.preventDefault();});dialog.addEventListener('close',()=>{if(!dialog.open&&proposalShown()){startProposal=null;render();}});proposalGuard=true;}
  dialog.classList.remove('alert-dialog','alert-fault','alert-link','alert-ok');delete dialog.dataset.alert;
  $('message-title').textContent=t('UI_LAB_START_PROPOSAL_TITLE_FORMAT',programCatalogue[s.id].name);
- const lines=[node('p',t('UI_LAB_START_PROPOSAL_MEASURED_FORMAT',tenthsText(s.measured),s.stage+1))];
+ const live=demoFurnaceTenths()!==null;
+ const lines=[live?node('p',t('UI_LAB_START_PROPOSAL_MEASURED_FORMAT',tenthsText(s.measured),s.stage+1)):node('p',t(demoLinkLost?'UI_LAB_ALERT_LINK_LOST_DETAIL':'UI_LAB_START_PROPOSAL_MEASURED_INVALID'),'warning')];
  if(s.skipped.length)lines.push(node('p',t('UI_LAB_START_PROPOSAL_SKIPPED_FORMAT',s.skipped.map(k=>k.hold?t('UI_LAB_START_SKIPPED_HOLD_FORMAT',k.index+1,k.minutes):t('UI_LAB_START_SKIPPED_HEATING_FORMAT',k.index+1,tenthsText(k.target))).join(t('UI_LAB_LIST_SEPARATOR'))),'warning'));
  lines.push(node('p',t('UI_LAB_START_PROPOSAL_CURING_FORMAT',secondsAsMinutes(s.remaining))));
  if(s.ack)lines.push(node('p',t('UI_LAB_START_PROPOSAL_DURATION_FORMAT',secondsAsMinutes(s.recommended),secondsAsMinutes(s.maximum),secondsAsMinutes(s.remaining)),'warning'));
  for(const w of s.warnings)lines.push(node('p',t('UI_LAB_START_WARNING_'+w),'warning'));
  if(s.note)lines.push(node('p',t(s.note),'warning'));
  $('message-text').replaceChildren(...lines);
- const cancel=button('UI_LAB_START_CANCEL',cancelProposal,'danger'),confirm=button('UI_LAB_START_CONFIRM',confirmProposal,'primary');cancel.dataset.proposal=confirm.dataset.proposal='1';
+ const cancel=button('UI_LAB_START_CANCEL',cancelProposal,'danger'),confirm=button('UI_LAB_START_CONFIRM',confirmProposal,'primary');cancel.dataset.proposal=confirm.dataset.proposal='1';confirm.disabled=!live;
  $('message-actions').replaceChildren(cancel,confirm);dialog.showModal();}
 function cancelProposal(){startProposal=null;$('message').close();render();}
 // Confirm names exactly the proposal shown (and accepts its estimate when it asks). The live data are evaluated first,
 // as the controller does: a failure withdraws the proposal with its reason; a material change shows the new revision
 // with why (the operator confirms that one); otherwise the run starts at its stage from the measured temperature.
-function confirmProposal(){const s=startProposal;if(!s||controller.pending)return;
+function confirmProposal(){const s=startProposal;if(!s||controller.pending||demoLinkLost)return;
  const now=startEvaluation(programCatalogue[s.id],demoFurnaceTenths());
  if(now.reason){startProposal=null;$('message').close();tell('UI_LAB_START_INVALIDATED_TITLE',t('UI_LAB_START_INVALIDATED_FORMAT',t('UI_LAB_START_REASON_'+now.reason)));return;}
  if(now.stage!==s.stage||now.skipped.length!==s.skipped.length||now.ack!==s.ack){startProposal={id:s.id,transaction:s.transaction,revision:(s.revision||1)+1,...now,note:'UI_LAB_START_REASON_10'};showProposal();return;}

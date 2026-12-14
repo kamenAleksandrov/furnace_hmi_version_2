@@ -191,6 +191,12 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     const confirmStart = '[...document.querySelectorAll("#message-actions button")].find(b=>b.textContent==="Confirm start").click()';
     await evaluate(startAgain);
     await waitFor('!controller.pending && document.getElementById("message").open');
+    // Verifies REQ-FUN-018 / REQ-FUN-021, TEST-011. Recovery requires a fresh tap.
+    await evaluate('setLinkLost(true);confirmProposal()');
+    assert.strictEqual(await evaluate(messageText + '.startsWith(t("UI_LAB_ALERT_LINK_LOST_DETAIL"))'), true);
+    assert.strictEqual(await evaluate('proposalShown()&&document.querySelector("#message-actions .primary").disabled&&demoRun.stopped&&!controller.pending'), true);
+    await evaluate('setLinkLost(false)');
+    assert.strictEqual(await evaluate('proposalShown()&&!document.querySelector("#message-actions .primary").disabled&&demoRun.stopped&&!controller.pending'), true);
     await evaluate('window.heldTemperature=demoRun.coolingTemperature;demoRun.coolingTemperature=85;' + confirmStart);
     assert.strictEqual(await evaluate('document.getElementById("message").open&&startProposal.revision===2&&startProposal.stage===0&&' + messageText + '.startsWith("The furnace is at 85.0 °C. The run starts at stage 1.")&&' + messageText + '.endsWith("The proposal changed meanwhile. Check the new one.")'), true);
     // The temperature lost before Confirm: the proposal is withdrawn with the reason, nothing starts.

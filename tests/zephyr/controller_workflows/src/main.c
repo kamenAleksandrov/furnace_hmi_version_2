@@ -134,6 +134,7 @@ static furnace_hmi_command_outcome_t run(furnace_hmi_command_t command)
     const int64_t end = k_uptime_get() + WAIT_MS;
     uint32_t submission;
 
+    command.start_generation = obs.start_generation;
     while ((submission = furnace_hmi_controller_link_submit(&command)) == 0U) {
         k_msleep(POLL_MS);
     }
