@@ -1,5 +1,28 @@
 # Project status
 
+## 2026-12-14 · Paired host run (firmware WI-I01 and WI-H07)
+
+**Fact.** Clean firmware main `239ee4608390d0ec2a9d6894939a876b3abddc6b`
+and HMI main `ed8a7be315c7f6c3be5503855576b7eac2c4e05e` passed both host suites.
+The `native_sim` client passed 14/14 in 16.970 seconds and the operator passed
+9/9 in 62.540 seconds. No failures or skips. The latter includes W6b and
+link loss with reconnection. The relay deliberately dropped 14,453 bytes.
+The manifest check passed all eight files. Fresh builds used the same
+controller executable in both runs. Hashes and clean input revisions matched
+afterward. See firmware `docs/verification/WI-I01-2026-12-14-host-workflows.md`
+at `b8f3cb5` for hashes and test names. Reproduction is in the developer
+runbook under “Paired host workflows”.
+
+**Correction.** The #44 and #46 reports below name firmware `2f6c9de`
+(wire 0.17) for HMI clients on 0.18. That pairing would be refused at HELLO.
+Preserve those results as historical reports with disputed binary identity.
+Use the fresh run above for current evidence. The 0.18 codec source remains
+pinned to `5c91613` under ADR-0009.
+
+**Boundary.** SIMULATION ONLY. HMI-COVER-FAULT-LIST remains open. Next is
+TEST-011 coverage of restart, reconnection and confirmation safeguards.
+No runtime, UI or protocol change, physical link claim or interface freeze.
+
 **Fact (2026-12-03, furnace WI-H07: a recurring quality fault under a Continue's cover, draft):** the operator workflows gain `test_4b_quality_recurrence_under_cover` (W6b): a LAG Continued, then three repeats released by the cover without a decision and counted in `STATUS`, the Faults dialog's cover count, and the repeat after the budget asking again (the link simulation's fixture budget of 3). It runs before the protective trip of test_7, which stays latched for the rest of the suite. Against firmware `link_pty` at main `2f6c9de`: operator 9/9. Twister native_sim 46/46.
 - **Finding (HMI-COVER-FAULT-LIST, undecided):** a clear or repeat under a cover is no fault event, so the client's fault list is not refreshed: the Faults dialog shows the covered fault active after it cleared until the next event. The workflow therefore waits a fixed 8 s for the lag to clear instead of reading the fault list.
 - **Web demo:** no cover budget is simulated; recorded as a parity gap in `hmi_web_demo_workflows.cjs` (as W8).
