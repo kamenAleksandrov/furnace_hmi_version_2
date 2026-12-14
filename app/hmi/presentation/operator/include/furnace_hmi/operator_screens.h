@@ -647,6 +647,7 @@ void furnace_hmi_operator_screens_request_submitted(
 
 struct furnace_hmi_operator_screens {
     lv_obj_t *root;
+    lv_obj_t *sensor_status;
     lv_obj_t *state_strip;
     lv_obj_t *state_strip_line;
     lv_obj_t *state_strip_glow;

@@ -437,7 +437,24 @@ static void fault_entries(void)
         FURNACE_HMI_FAULT_RECOVERY_SERVICE, /* wire 0.17 amendment, WI-F08 */
     };
 
+    /* Verifies: REQ-FUN-022, TEST-011. */
     current("fault entries");
+    o.operating_mode = 2U;
+    o.restrictions_count = 1U;
+    o.warning_active = true;
+    o.heating_inhibited = true;
+    map();
+    EXPECT(s.degraded && s.restrictions_unknown && s.measurement_warning && s.heating_inhibited,
+           "independent controller status fields");
+    o.availability = FURNACE_HMI_STATE_AVAILABILITY_STALE;
+    map();
+    EXPECT(!s.degraded && !s.measurement_warning && !s.heating_inhibited && !s.restrictions_unknown,
+           "stale flags cannot represent current conditions");
+    o.availability = FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
+    o.operating_mode = 1U;
+    o.restrictions_count = 0U;
+    map();
+    EXPECT(!s.degraded && s.measurement_warning && !s.restrictions_unknown, "warning without degradation");
     map();
     EXPECT(!s.faults_known && s.fault_count == 0U, "unknown without a list");
     o.faults_valid = true;
@@ -454,7 +471,7 @@ static void fault_entries(void)
     EXPECT(s.faults_known && s.fault_count == o.fault_count && s.fault_total == o.fault_count,
            "every entry");
     for (uint8_t i = 0U; i < s.fault_count; i++) {
-        EXPECT(s.faults[i].fault_id == i + 1U && s.faults[i].source == 2U &&
+        EXPECT(s.faults[i].fault_id == i + 1U && s.faults[i].source == 2U && s.faults[i].fault_class == 3U &&
                    s.faults[i].recovery == mapped[i],
                "identity and recovery as received");
     }

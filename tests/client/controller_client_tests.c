@@ -66,6 +66,8 @@ typedef struct {
     uint8_t status_wall_state;
     int64_t status_wall_ms;
     struct furnace_wire_start_status status_start;
+    uint8_t mode;
+    uint8_t restrictions;
     struct furnace_wire_hold_progress hold;
     struct furnace_wire_ramp_progress ramp;
     /* SETTINGS_REQUEST (M21-7d), which the client sends by itself. */
@@ -387,6 +389,9 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     s->wall_state = fx.status_wall_state;
     s->wall_ms = fx.status_wall_ms;
     s->start = fx.status_start;
+    s->operating_mode = fx.mode;
+    s->restrictions_count = fx.restrictions;
+    s->restrictions[0] = 77U; /* Deliberately undefined in 0.18. */
     s->hold_progress_present = fx.hold.hold_phase != 0U;
     s->hold_progress = fx.hold;
     s->ramp_progress_present = fx.ramp.ramp_phase != 0U;
@@ -673,6 +678,23 @@ static void ramp_observation(void)
     send_status(11U, 1200, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
     advance(10U);
     EXPECT(!obs()->ramp.present && obs()->ramp.delay_s == 0U, "no retained ramp");
+    end();
+}
+
+/* Verifies: REQ-FUN-022, TEST-011. Never infer degraded operation from a warning. */
+static void operating_mode_updates(void)
+{
+    begin("operating mode follows STATUS");
+    fx.mode = 2U;
+    fx.restrictions = 1U;
+    synchronize(SESSION_A, 10U);
+    EXPECT(obs()->operating_mode == 2U && obs()->restrictions_count == 1U, "degraded and restricted");
+    fx.mode = 1U;
+    fx.restrictions = 0U;
+    send_status(11U, 1200, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+    advance(10U);
+    EXPECT(obs()->operating_mode == 1U && obs()->restrictions_count == 0U && obs()->warning_active,
+           "normal mode can still carry a measurement warning");
     end();
 }
 
@@ -4819,6 +4841,7 @@ int controller_client_tests_run(void)
     hello_retry();
     handshake_to_current();
     incompatible_version();
+    operating_mode_updates();
     ramp_observation();
     hold_observation();
     silence_to_stale();

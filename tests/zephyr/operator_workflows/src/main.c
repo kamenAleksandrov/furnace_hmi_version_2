@@ -985,7 +985,13 @@ ZTEST(operator_workflows, test_5_sensor_fault)
                  "no measurement-loss pause with its countdown: state %u latched %u assistance %u",
                  OBS.run_state, OBS.latched_class, OBS.assistance_remaining_s);
     close_alert();
+    /* Verifies: REQ-FUN-022 (TEST-011). No implicit restart on a returning sample. */
+    zassert_true(OBS.warning_active && !OBS.heating_requested &&
+                 page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_MEASUREMENT_WARNING)),
+                 "measurement warning %u, heat request %u", OBS.warning_active, OBS.heating_requested);
     scenario("sensor measurement");
+    pump_for(1200U);
+    zassert_true(manual_paused() && !OBS.heating_requested, "automatic restart after loss");
     /*
      * The operator resumes once the measurement is qualified again (START-17): a
      * refused Resume is shown ("Not accepted"), the operator closes it and taps

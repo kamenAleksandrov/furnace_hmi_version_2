@@ -213,6 +213,7 @@ typedef struct {
     uint8_t measurement_state;
     uint32_t measurement_qualified_s;
     uint8_t operating_mode;
+    uint8_t restrictions_count;
     uint8_t run_state;
     uint8_t session_kind;
     uint32_t run_id;

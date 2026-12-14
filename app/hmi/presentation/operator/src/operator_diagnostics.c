@@ -516,15 +516,22 @@ void operator_history_event_text(const furnace_hmi_controller_history_entry_t *e
                    colon != NULL ? colon + 2 : text);
 }
 
-bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e, bool faults_usable,
-                                 bool complete, const furnace_hmi_fault_entry_t *faults, uint8_t fault_count,
-                                 char *buffer, size_t capacity)
+const char *operator_fault_class(uint32_t code, char *buffer, size_t capacity)
 {
     static const furnace_hmi_ui_string_id_t classes[FAULT_CLASSES] = {
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_0, FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_1,
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_2, FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_3,
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CLASS_4,
     };
+    if (code < FAULT_CLASSES) { return text_of(classes[code]); }
+    (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_STATE_FORMAT), (unsigned int)code);
+    return buffer;
+}
+
+bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e, bool faults_usable,
+                                 bool complete, const furnace_hmi_fault_entry_t *faults, uint8_t fault_count,
+                                 char *buffer, size_t capacity)
+{
     static const furnace_hmi_ui_string_id_t consequences[FAULT_CONSEQUENCES] = {
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_0, FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_1,
         FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_2, FURNACE_HMI_UI_STRING_CTRL_FAULT_CONSEQUENCE_3,
@@ -539,12 +546,7 @@ bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e
     if (e->event_id != EVENT_FAULT) {
         return false;
     }
-    if (fault_class < FAULT_CLASSES) {
-        (void)snprintf(class_text, sizeof(class_text), "%s", text_of(classes[fault_class]));
-    } else {
-        (void)snprintf(class_text, sizeof(class_text), text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_STATE_FORMAT),
-                       (unsigned int)fault_class);
-    }
+    const char *classification = operator_fault_class(fault_class, class_text, sizeof(class_text));
     if (consequence < FAULT_CONSEQUENCES) {
         (void)snprintf(consequence_text, sizeof(consequence_text), "%s", text_of(consequences[consequence]));
     } else {
@@ -568,7 +570,7 @@ bool operator_fault_entry_detail(const furnace_hmi_controller_history_entry_t *e
         }
     }
     (void)snprintf(buffer, capacity, text_of(FURNACE_HMI_UI_STRING_CTRL_LOG_FAULT_DETAIL_FORMAT),
-                   (unsigned int)param(e, 1U), class_text, consequence_text, (int)(int32_t)param(e, 6U), now);
+                   (unsigned int)param(e, 1U), classification, consequence_text, (int)(int32_t)param(e, 6U), now);
     return true;
 }
 

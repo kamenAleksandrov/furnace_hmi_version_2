@@ -296,6 +296,7 @@ static void fill_fault_entries(furnace_hmi_simulator_t *simulator)
         const bool decision = fault_id == SIM_FAULT_LAG;
         state->faults[state->fault_count++] = (furnace_hmi_fault_entry_t) {
             .fault_id = fault_id, .source = 0U, .active = true, .latched = !decision,
+            .fault_class = fault_id == SIM_FAULT_SENSOR_CHANNEL ? 3U : 0U,
             .acknowledged = false, .continuable = decision,
             .recovery = decision ? FURNACE_HMI_FAULT_RECOVERY_RESUME : FURNACE_HMI_FAULT_RECOVERY_OPERATOR,
             .occurrences = 1U,

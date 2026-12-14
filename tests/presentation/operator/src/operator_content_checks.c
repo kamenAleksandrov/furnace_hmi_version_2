@@ -861,6 +861,12 @@ static void faulted_status(void)
     fault_entry(1U, 7U, false, true, true, FURNACE_HMI_FAULT_RECOVERY_PROTECTIVE_EXTERNAL);
 }
 
+static bool modal_contains(const char *text)
+{
+    lv_refr_now(NULL);
+    return screens.modal != NULL && furnace_hmi_probe_tree_contains(screens.modal, text);
+}
+
 static int fault_commands(const char **failure)
 {
     furnace_hmi_operator_request_t request;
@@ -878,6 +884,42 @@ static int fault_commands(const char **failure)
     }
     if (modal_button(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_RECOVER) != NULL) {
         return failed(failure, "Recover is offered before acknowledgement or for a trip.", 302);
+    }
+
+    /* Verifies: REQ-FUN-022, TEST-011. A new sensor entry replaces the process fault. */
+    state.faults[0].fault_id = 3U;
+    state.faults[0].source = 5U;
+    state.faults[0].fault_class = 3U;
+    state.heating_inhibited = true;
+    if (!update() || !modal_contains("Sensor channel 5") || !modal_contains("critical, latched") ||
+        !modal_contains("Heating inhibited") || !modal_contains("Acknowledgement does not clear the fault.")) {
+        return failed(failure, "Sensor source, class, inhibition or guidance missing.", 1501);
+    }
+    state.faults[0].fault_class = 2U;
+    state.faults[0].latched = false;
+    state.faults[0].recovery = FURNACE_HMI_FAULT_RECOVERY_AWAIT_CLEAR;
+    if (!update() || !modal_contains("recoverable") || !modal_contains("Wait for the condition to clear.")) {
+        return failed(failure, "Sensor classification and recovery did not refresh.", 1502);
+    }
+    state.faults[0].fault_class = 1U;
+    state.faults[0].recovery = FURNACE_HMI_FAULT_RECOVERY_NOT_REQUIRED;
+    state.heating_inhibited = false;
+    if (!update() || !modal_contains("warning") || modal_contains("Heating inhibited")) {
+        return failed(failure, "Sensor warning shown as an inhibit.", 1503);
+    }
+    state.faults_outdated = true;
+    if (!update() || !modal_contains("Waiting for current fault information.")) {
+        return failed(failure, "Outdated fault presented as current.", 1504);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_ACKNOWLEDGE));
+    if (!no_request()) { return failed(failure, "A stale tap sent a fault command.", 1505); }
+    state.fault_count = 0U;
+    if (!update() || shows(screens.modal, FURNACE_HMI_UI_STRING_UI_LAB_FAULTS_NONE)) {
+        return failed(failure, "A stale empty list claimed there were no faults.", 1510);
+    }
+    faulted_status();
+    if (!update() || modal_contains("Sensor channel 5") || !no_request()) {
+        return failed(failure, "Fault replacement sent a command or kept a channel.", 1506);
     }
 
     /* While a Stop is pending, no fault command is offered (review F6). */
@@ -1333,6 +1375,26 @@ int furnace_hmi_operator_fault_check(lv_display_t *display, const char **failure
         return failed(failure, "The operator screens could not be created.", 300);
     }
     furnace_hmi_probe_settle();
+    /* Verifies: REQ-FUN-022, TEST-011. Status warnings must leave Stop accessible. */
+    state.degraded = true;
+    state.restrictions_unknown = true;
+    state.measurement_warning = true;
+    if (!update() || !furnace_hmi_probe_tree_contains(screens.root, "Degraded operation") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Unrecognized restrictions") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Measurement warning") ||
+        !furnace_hmi_probe_enabled(screens.manual_stop_button)) {
+        return failed(failure, "Degraded warning missing or Stop inaccessible.", 1507);
+    }
+    state.degraded = false;
+    state.restrictions_unknown = false;
+    if (!update() || furnace_hmi_probe_tree_contains(screens.root, "Degraded operation") ||
+        !furnace_hmi_probe_tree_contains(screens.root, "Measurement warning") || !no_request()) {
+        return failed(failure, "Mode and warning were conflated or sent a request.", 1508);
+    }
+    state.measurement_warning = false;
+    if (!update() || furnace_hmi_probe_tree_contains(screens.root, "Measurement warning") || !no_request()) {
+        return failed(failure, "Clearing the warning changed the run.", 1509);
+    }
     /* Manual's Faults button lasts through many observations (review M2), with LVGL's timers run
      * between them as the application's GUI loop does. No observation restarts animations: the
      * steppers of a faulted session were enabled and disabled again on each one. */
@@ -2002,12 +2064,6 @@ static void proposal(uint32_t transaction, uint32_t revision, bool measured_vali
     p->warnings[1] = 2U;
     state.start_pending_transaction_id = transaction;
     state.start_pending_revision = revision;
-}
-
-static bool modal_contains(const char *text)
-{
-    lv_refr_now(NULL);
-    return screens.modal != NULL && furnace_hmi_probe_tree_contains(screens.modal, text);
 }
 
 /* Start on the program's details, through the screens' own confirmation. */

@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1433 of 1433 strings; missing entries are NULL and fall back to English. */
+/* en: 1445 of 1445 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -137,6 +137,18 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_1] = "Temperature measurement invalid",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_2] = "Temperature measurement out of date",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_3] = "Temperature sensor fault",
+    [FURNACE_HMI_UI_STRING_UI_LAB_DEGRADED] = "Degraded operation",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RESTRICTIONS_UNKNOWN] = "Unrecognized restrictions",
+    [FURNACE_HMI_UI_STRING_UI_LAB_MEASUREMENT_WARNING] = "Measurement warning",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HEATING_INHIBITED] = "Heating inhibited",
+    [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_REFRESHING] = "Waiting for current fault information.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_ACK] = "Acknowledgement does not clear the fault.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CLEAR] = "Wait for the condition to clear.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_RESUME] = "Resume requires a separate request after controller checks.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_RECOVERY] = "Recovery requires a separate request. It does not restart heating.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_WARNING] = "This warning alone does not inhibit heating.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CHANNEL_FORMAT] = "Sensor channel %u \xC2\xB7 %s",
+    [FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CRITICAL] = "Start and Resume are blocked while latched.",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_4] = "Controller clock fault",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_5] = "Configuration changed",
     [FURNACE_HMI_UI_STRING_UI_LAB_FAULT_6] = "Heating interlock",
