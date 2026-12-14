@@ -1,5 +1,43 @@
 # Project status
 
+## 2026-12-14 · WI-H03 sensor warnings and degraded operation
+
+HMI `feat/h03-sensor-status` on #50, tested code `51bc8e990e6bcdfea19be27d5f1ac36fb7734716`.
+REQ-FUN-022, partial TEST-011. The dashboard maps current STATUS, the
+Faults dialog uses the refreshed FAULT_LIST, and event history keeps the
+reported consequence. Only fault 3 identifies a channel. Its number is
+the raw wire source. Process faults 1 and 2 identify no individual probe.
+Action text follows class, latch, acknowledgement and recovery state.
+Stale entries cannot send fault commands, including a delayed tap. An
+outdated empty list no longer claims there are no faults.
+
+**Evidence, SIMULATION ONLY**
+
+- Host CTest 14/14, Zephyr native_sim operator 21/21. Reproduced the missing
+  mode label, stale command and stale empty list before fixing each.
+- MSVC Debug UI lab CTest 18/18 per size. Checked `sensor-degraded` captures
+  at 800x480, 800x640 and 1024x600. Stop stays visible with all four labels.
+  `node tools/hmi_web_demo_workflows.cjs` and
+  `node tools/hmi_web_demo_p1_smoke.cjs` passed. Browser W7 addresses the
+  sensor row by channel even when another fault precedes it.
+- `west build -b native_sim` and `tools/controller_workflow_check.py` with
+  firmware main `239ee46` and LVGL `85aa60d`. Client 14/14 and operator
+  10/10, zero skips. W7 checks the warning and no heat request during
+  assistance, checks Pause again after sample return and requires a Resume
+  tap to continue. Logs and hashes in WSL `verify-out/sensors-h03/`.
+
+| Category | Review scope |
+|---|---|
+| Curing quality | The display reports the controller's measurement warning independently of mode. It makes no claim about treatment quality. |
+| Equipment protection | A channel entry reports its wire source and class. A critical latch remains visible after acknowledgement. Recovery is a separate request. |
+| Protective faults and operational inhibits | The controller retains all inhibits, Stop, recovery and restart checks. No change to sensor selection, interlocks or permissions. No degraded heating enabled. |
+
+Wire 0.18 defines no restriction meanings or dedicated event action.
+Unknown restrictions are flagged. The controller publishes Normal only.
+Degraded mode and the critical channel example are scripted. Model policy,
+qualified review, target checks and complete TEST-011 remain open.
+Next is WI-H07 Stop responsiveness during history reads.
+
 ## 2026-12-14 · WI-H03 ramp and runtime readings
 
 HMI `feat/h03-live-ramp` on #49. Tested code `a61e0e710b612e96d623bad2e9c1185f914fd09b`.
