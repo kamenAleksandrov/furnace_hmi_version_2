@@ -1,5 +1,39 @@
 # Project status
 
+## 2026-12-14 · WI-H07 Start and reconnect (TEST-011, partial)
+
+Branch `test/h07-start-safeguards` on #47. Code `9fa48af85a3c9849a5ca05424420ca4b83c74554`.
+REQ-FUN-018/019/021. A tap could cross a reconnect before dispatch and
+a stale reading could leave Confirm enabled. The GUI records which connection
+the operator saw. The client refuses old Start and Confirm requests and checks
+the transaction, program, revision, stage and measurement before confirmation.
+A lost measurement ends confirmation retries even if the next frame restores it.
+An unanswered send may already have taken effect. Same-ID delivery on an
+uninterrupted valid connection and Stop handling are unchanged. No wire change.
+
+- `start_requires_current_intent` in the client tests exercises cooling, old taps,
+  both restarts, reconnect, replacement and recovery with a new explicit tap.
+  The dashboard tests and LVGL `start_checks` cover stale readings, unavailable
+  data and a newer revision announced before its details. The web demo keeps
+  the proposal disabled during link loss. Tests failed before the fixes.
+- `ctest --test-dir "$o/host" -E 'tools.(desktop_ui|ui_lab_workflow)' --output-on-failure`
+  passed 14/14 in WSL. The two Windows-specific suites failed on Linux and
+  passed on Windows with `python -m unittest tools.tests.test_run_desktop_ui tools.tests.test_run_ui_lab`
+  (16 tests). Zephyr `tests/zephyr/operator` passed 21/21 on native_sim.
+  Windows `node tools/hmi_web_demo_p1_smoke.cjs` and
+  `node tools/hmi_web_demo_workflows.cjs` passed.
+- SIMULATION ONLY. Both workflow applications built from this code with
+  `west build -b native_sim`. The first operator configure omitted LVGL.
+  Adding `-DZEPHYR_EXTRA_MODULES=$HOME/work/hmi-deps/lvgl` at `85aa60d`
+  resolved it. `tools/controller_workflow_check.py` against the previous
+  clean firmware main `239ee46` executable passed client 14/14 and operator
+  9/9 with zero skips. WSL `$o` is `~/work/furnace/verify-out/start-h07`.
+  Logs and `binaries.sha256` are there. The restart tests use a scripted
+  peer and the HMI restart recreates the client in memory.
+- Next is live Hold under TEST-012. Full TEST-011 still needs degraded-mode
+  evidence and confirmation of live proposal refresh timing. Qualified human
+  review and physical link and restart checks remain open.
+
 ## 2026-12-14 · Paired host run (firmware WI-I01 and WI-H07)
 
 **Fact.** Clean firmware main `239ee4608390d0ec2a9d6894939a876b3abddc6b`
