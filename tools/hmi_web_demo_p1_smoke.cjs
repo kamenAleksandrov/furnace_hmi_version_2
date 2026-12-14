@@ -323,6 +323,16 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await sleep(1100);
     assert.strictEqual(await evaluate('demoRun.elapsed > ' + beforeAutomatic), true);
     assert.strictEqual(await evaluate('(()=>{const line=document.querySelector(\'.run-line\'),items=[...line.querySelectorAll(\'.run-reading\')],tops=new Set(items.map(i=>Math.round(i.getBoundingClientRect().top)));return items.map(i=>i.querySelector(\'small\').textContent).join(\'|\')===\'Elapsed|Remaining|Current °C|Target °C|Est. power kW\'&&tops.size===1&&line.scrollWidth<=line.clientWidth+1})()'), true);
+    // Verifies: REQ-FUN-014, REQ-NFR-007. Keep the estimate in the heading only.
+    const checkPower = async selector => {
+      const row = await evaluate('(()=>{const strip=document.querySelector(' + JSON.stringify(selector) +
+        '),items=[...strip.querySelectorAll(".run-reading")];return {labels:items.map(i=>i.querySelector("small").textContent),' +
+        'extra:[...strip.querySelectorAll("*")].some(e=>e.textContent.trim()==="Estimate")}})()');
+      assert.strictEqual(row.extra, false);
+      assert.strictEqual(row.labels.filter(label => label === 'Est. power kW').length, 1);
+      return row.labels;
+    };
+    await checkPower('.run-line');
     // Playback: next/previous stage move between stage starts; Pause freezes the simulation clock.
     await evaluate('document.getElementById(\'next-stage\').click()');
     const stageAfterNext = await evaluate('runStage()');
@@ -374,6 +384,8 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('manualDraft.target'), 121);
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'Start\').click()');
     await sleep(300);
+    assert.deepStrictEqual((await checkPower('.manual-readings')).slice(-4),
+      ['Current °C', 'Setpoint °C', 'Heater demand', 'Est. power kW']);
     await evaluate('[...document.querySelectorAll(\'#content button\')].find(button => button.textContent === \'121\').click()');
     await sleep(1200);
     assert.strictEqual(await evaluate('!document.getElementById(\'touch-keyboard\').hidden'), true);

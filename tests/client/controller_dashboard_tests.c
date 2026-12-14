@@ -89,6 +89,9 @@ static void idle_current(void)
                s.current_temperature_c.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT &&
                s.current_temperature_c.provenance == FURNACE_HMI_VALUE_PROVENANCE_MEASURED,
            "123.4 C measured, current");
+    /* Verifies: REQ-NFR-007. STATUS supplies no electrical power reading. */
+    EXPECT(s.estimated_power_kw_x100.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE,
+           "no invented electrical power from a current temperature");
     EXPECT(s.door_closed.value && s.door_closed.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT,
            "door closed from feedback");
     EXPECT(s.fan_running.validity == FURNACE_HMI_VALUE_VALIDITY_UNAVAILABLE,
