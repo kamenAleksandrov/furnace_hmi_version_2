@@ -195,6 +195,55 @@ int furnace_hmi_operator_lifecycle_check(lv_display_t *display, const char **fai
     (void)memset(&content, 0, sizeof(content));
     reported_limits();
 
+    /* Verifies: REQ-FUN-025, REQ-FUN-028, TEST-013, TEST-016. */
+    controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_RUNNING, false);
+    state.stage_kind = FURNACE_HMI_STAGE_KIND_HEATING;
+    state.timing = (furnace_hmi_program_timing_t){.present = true, .elapsed_s = 4332U, .nominal_s = 3600U,
+        .accepted_s = 3900U, .running_s = 4012U, .limit_s = 5400U, .overrun = true,
+        .chamber = true, .process_valid = true, .process = 1055, .setpoint_valid = true, .setpoint = 1038};
+    state.ramp = (furnace_hmi_ramp_progress_t){.present = true, .phase = 1U, .deviation = -17,
+        .elapsed_s = 601U, .nominal_s = 480U, .delay_s = 121U, .holdback_s = 19U, .target_wait_s = 7U};
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "Ramp screen creation failed.", 1300);
+    }
+    const char *const readings[] = {"01:12:12", "01:00:00", "01:05:00", "01:06:52", "01:30:00",
+        "00:10:01", "00:08:00", "00:02:01", "105.5", "103.8", "Overrun", "1 / 2 - Ramping"};
+    for (size_t i = 0; i < sizeof(readings) / sizeof(readings[0]); ++i) {
+        if (!furnace_hmi_probe_label_with_text(screens.root, readings[i])) {
+            furnace_hmi_operator_screens_destroy(&screens);
+            return failed(failure, "Missing ramp or program reading.", 1301 + (int)i);
+        }
+    }
+    const char *const phases[] = {"1 / 2 - Holdback 00:00:19 · Deviation -1.7 °C",
+        "1 / 2 - Waiting at target 00:00:07", "1 / 2 - Target reached", "1 / 2 - Ramp unavailable"};
+    for (size_t i = 0; i < sizeof(phases) / sizeof(phases[0]); ++i) {
+        state.ramp.phase = (uint8_t)(2U + i);
+        state.timing.overrun = false;
+        if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+            !furnace_hmi_probe_label_with_text(screens.root, phases[i]) ||
+            furnace_hmi_probe_label_with_text(screens.root, "Overrun")) {
+            furnace_hmi_operator_screens_destroy(&screens);
+            return failed(failure, "Ramp transition or warning did not follow STATUS.", 1320 + (int)i);
+        }
+    }
+    state.run_state = FURNACE_HMI_RUN_STATE_PAUSED;
+    state.ramp.phase = 1U;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+        furnace_hmi_probe_label_with_text(screens.root, "1 / 2 - Ramping") ||
+        !furnace_hmi_probe_label_with_text(screens.root, "01:06:52")) {
+        return failed(failure, "Pause advanced or hid the runtime.", 1330);
+    }
+    state.run_state = FURNACE_HMI_RUN_STATE_COMPLETE;
+    state.run_phase = FURNACE_HMI_RUN_PHASE_COOLING;
+    state.run_stopped = true;
+    state.timing.limit_stop = true;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+        !furnace_hmi_probe_label_with_text(screens.root, "Stopped at the runtime limit") ||
+        furnace_hmi_probe_button_with_text(screens.root, "Start again")) {
+        return failed(failure, "Runtime stop offers an override or hides the cause.", 1331);
+    }
+    furnace_hmi_operator_screens_destroy(&screens);
+
     /* Verifies: REQ-FUN-024, TEST-012. Start directly in Hold. Keep the same stage
      * throughout so live transitions cannot depend on navigation or a stage change. */
     controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_RUNNING, false);

@@ -222,6 +222,8 @@ typedef struct {
     uint8_t stage_count;
     uint8_t stage_kind;
     furnace_hmi_hold_progress_t hold;
+    furnace_hmi_ramp_progress_t ramp;
+    furnace_hmi_program_timing_t timing;
     char program_name[FURNACE_HMI_CONTROLLER_PROGRAM_NAME_CAPACITY + 1U];
     uint32_t run_elapsed_s;
     /** The final cooling: NONE 0, ACTIVE 1, COMPLETE 2, ENDED 3 (controller interface). */

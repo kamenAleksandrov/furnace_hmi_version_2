@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1419 of 1419 strings; missing entries are NULL and fall back to English. */
+/* en: 1433 of 1433 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -481,6 +481,20 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT] = "Hold left",
     [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STABLE] = "Stable",
     [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_TIME_FORMAT] = "%02u:%02u:%02u",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMPING] = "Ramping",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_HELD_FORMAT] = "Holdback %s \xC2\xB7 Deviation %s \xC2\xB0" "C",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_WAIT_FORMAT] = "Waiting at target %s",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_ARRIVED] = "Target reached",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_UNKNOWN] = "Ramp unavailable",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_NOMINAL] = "Nominal",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RAMP_DELAY] = "Delay",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHAMBER] = "Chamber \xC2\xB0" "C",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_PROCESS] = "Process \xC2\xB0" "C",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_NOMINAL] = "Nominal run",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ACCEPTED] = "Accepted",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_USED] = "Runtime used",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_LIMIT] = "Hard limit",
+    [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_OVERRUN] = "Overrun",
     [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_COOLING] = "Cooling",
     [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_SUMMARY_FORMAT] = "%u stages | %s | %s",
     [FURNACE_HMI_UI_STRING_UI_LAB_FIELD_TEXT_FORMAT] = "%s: %s",

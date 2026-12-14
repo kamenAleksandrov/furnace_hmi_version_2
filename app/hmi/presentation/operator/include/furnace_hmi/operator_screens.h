@@ -723,6 +723,9 @@ struct furnace_hmi_operator_screens {
     uint8_t selected_program;
     uint8_t selected_stage;
     uint8_t running_view_mode;
+    lv_obj_t *ramp_title;
+    lv_obj_t *program_clocks[5];
+    lv_obj_t *program_overrun;
     lv_obj_t *running_reading_names[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT];
     lv_obj_t *running_reading_values[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT];
     uint8_t quick_launch_favourites[FURNACE_HMI_OPERATOR_MAX_QUICK_LAUNCH_ITEMS];

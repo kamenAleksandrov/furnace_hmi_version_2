@@ -5523,7 +5523,7 @@ static furnace_hmi_ui_string_id_t hold_title(const furnace_hmi_dashboard_state_t
     }
 }
 
-static void hold_clock(char *text, size_t capacity, uint32_t seconds)
+static void program_clock(char *text, size_t capacity, uint32_t seconds)
 {
     (void)snprintf(text, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_TIME_FORMAT),
                    (unsigned)(seconds / 3600U), (unsigned)(seconds / 60U % 60U), (unsigned)(seconds % 60U));
@@ -5554,19 +5554,107 @@ static void hold_readings(const furnace_hmi_dashboard_state_t *s, furnace_hmi_ui
         }
         return;
     }
-    hold_clock(values[0], sizeof(values[0]), h->elapsed_s);
-    hold_clock(values[1], sizeof(values[1]), h->credited_s);
+    program_clock(values[0], sizeof(values[0]), h->elapsed_s);
+    program_clock(values[1], sizeof(values[1]), h->credited_s);
     if (title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_ACTIVE) {
         names[2] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT;
-        hold_clock(values[2], sizeof(values[2]), h->remaining_s);
+        program_clock(values[2], sizeof(values[2]), h->remaining_s);
     } else if (title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_QUALIFY ||
                title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_REQUALIFY) {
         names[2] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STABLE;
-        hold_clock(values[2], sizeof(values[2]), h->qualification_s);
+        program_clock(values[2], sizeof(values[2]), h->qualification_s);
     } else {
         const size_t index = h->condition < sizeof(conditions) / sizeof(conditions[0]) ? h->condition : 0U;
         copy_text_bounded(values[2], sizeof(values[2]), ui_string(conditions[index]));
     }
+}
+
+static bool program_timing_live(const furnace_hmi_dashboard_state_t *s)
+{
+    return state_is_current(s) && s->mode == FURNACE_HMI_MACHINE_MODE_PROGRAM && s->timing.present;
+}
+
+static bool running_ramp(const furnace_hmi_dashboard_state_t *s)
+{
+    return program_timing_live(s) && s->run_phase == FURNACE_HMI_RUN_PHASE_CURING &&
+           s->stage_kind == FURNACE_HMI_STAGE_KIND_HEATING;
+}
+
+/* STATUS ramp_phase values, wire 0.18. Neither time nor lag is estimated locally. */
+static void update_ramp_title(lv_obj_t *label, const furnace_hmi_dashboard_state_t *s)
+{
+    const furnace_hmi_ramp_progress_t *r = &s->ramp;
+    char title[160], detail[112], clock[24], deviation[24];
+    const char *phase = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RAMP_UNKNOWN);
+    if (s->run_state == FURNACE_HMI_RUN_STATE_PAUSED) {
+        phase = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STATE_PAUSED);
+    } else if (r->present && s->run_state == FURNACE_HMI_RUN_STATE_RUNNING) {
+        switch (r->phase) {
+        case 1U: phase = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RAMPING); break;
+        case 2U:
+            program_clock(clock, sizeof(clock), r->holdback_s);
+            if (s->timing.process_valid && s->timing.setpoint_valid) {
+                format_decicelsius(r->deviation, deviation, sizeof(deviation));
+            } else {
+                copy_text_bounded(deviation, sizeof(deviation), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN));
+            }
+            (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RAMP_HELD_FORMAT),
+                           clock, deviation);
+            phase = detail;
+            break;
+        case 3U:
+            program_clock(clock, sizeof(clock), r->target_wait_s);
+            (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RAMP_WAIT_FORMAT), clock);
+            phase = detail;
+            break;
+        case 4U: phase = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RAMP_ARRIVED); break;
+        default: break;
+        }
+    }
+    (void)snprintf(title, sizeof(title), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_IDENTITY_FORMAT),
+                   (unsigned)s->stage_index + 1U, (unsigned)s->stage_count, phase);
+    lv_label_set_text(label, title);
+}
+
+static bool make_program_clocks(furnace_hmi_operator_screens_t *e, lv_obj_t *row)
+{
+    static const furnace_hmi_ui_string_id_t names[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_ELAPSED, FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_NOMINAL,
+        FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_ACCEPTED, FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_USED,
+        FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_LIMIT
+    };
+    lv_obj_set_size(row, lv_pct(100), 44);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_AROUND, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        lv_obj_t *pair = create_transparent_container(row);
+        if (!pair) { return false; }
+        lv_obj_set_size(pair, LV_SIZE_CONTENT, lv_pct(100));
+        lv_obj_set_flex_flow(pair, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(pair, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_row(pair, 0, LV_PART_MAIN);
+        if (!create_label(pair, ui_string(names[i]), &furnace_hmi_font_regular_14, OPERATOR_MUTED)) { return false; }
+        e->program_clocks[i] = create_label(pair, "", &furnace_hmi_font_semibold_16, OPERATOR_TEXT);
+        if (!e->program_clocks[i]) { return false; }
+    }
+    e->program_overrun = create_label(row, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_OVERRUN),
+                                      &furnace_hmi_font_semibold_16, OPERATOR_THEME_AMBER_TEXT);
+    return e->program_overrun != NULL;
+}
+
+static void update_program_clocks(furnace_hmi_operator_screens_t *e)
+{
+    const furnace_hmi_program_timing_t *t = &e->state->timing;
+    const uint32_t seconds[] = {t->elapsed_s, t->nominal_s, t->accepted_s, t->running_s, t->limit_s};
+    for (size_t i = 0; i < sizeof(seconds) / sizeof(seconds[0]); ++i) {
+        char value[24];
+        program_clock(value, sizeof(value), seconds[i]);
+        lv_label_set_text(e->program_clocks[i], value);
+    }
+    lv_label_set_text(e->program_overrun, t->overrun && !t->limit_stop ?
+                      ui_string(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_OVERRUN) : "");
+    if (t->overrun && !t->limit_stop) { lv_obj_remove_flag(e->program_overrun, LV_OBJ_FLAG_HIDDEN); }
+    else { lv_obj_add_flag(e->program_overrun, LV_OBJ_FLAG_HIDDEN); }
 }
 
 /* One line of label/value readings from current controller observations.
@@ -5583,7 +5671,19 @@ static void update_running_readings(furnace_hmi_operator_screens_t *explorer)
     const bool cooling = state->run_phase == FURNACE_HMI_RUN_PHASE_COOLING;
     furnace_hmi_ui_string_id_t names[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT];
     char values[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT][32];
-    if (running_hold(state)) {
+    if (explorer->program_overrun) { update_program_clocks(explorer); }
+    if (explorer->ramp_title) { update_ramp_title(explorer->ramp_title, state); }
+    if (running_ramp(state)) {
+        const furnace_hmi_ramp_progress_t *r = &state->ramp;
+        names[0] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STAGE;
+        names[1] = FURNACE_HMI_UI_STRING_UI_LAB_RAMP_NOMINAL;
+        names[2] = FURNACE_HMI_UI_STRING_UI_LAB_RAMP_DELAY;
+        const uint32_t seconds[] = {r->elapsed_s, r->nominal_s, r->delay_s};
+        for (size_t i = 0; i < 3; ++i) {
+            if (r->present) { program_clock(values[i], sizeof(values[i]), seconds[i]); }
+            else { copy_text_bounded(values[i], sizeof(values[i]), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN)); }
+        }
+    } else if (running_hold(state)) {
         hold_readings(state, names, values);
     } else {
         names[0] = FURNACE_HMI_UI_STRING_UI_LAB_ELAPSED;
@@ -5602,19 +5702,29 @@ static void update_running_readings(furnace_hmi_operator_screens_t *explorer)
                                      FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
         }
     }
-    const bool temperatures_last = cooling || running_hold(state);
-    names[3] = temperatures_last ? FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT : FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
-    format_observation_value(values[3], sizeof(values[3]),
-                             temperatures_last ? &state->current_temperature_c : &state->target_temperature_c,
-                             FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
-    if (temperatures_last) {
-        names[4] = FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
-        format_observation_value(values[4], sizeof(values[4]), &state->target_temperature_c,
+    if (running_ramp(state) || (running_hold(state) && program_timing_live(state))) {
+        const furnace_hmi_program_timing_t *t = &state->timing;
+        names[3] = t->chamber ? FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHAMBER : FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_PROCESS;
+        names[4] = FURNACE_HMI_UI_STRING_UI_LAB_MANUAL_SETPOINT;
+        if (t->process_valid) { format_decicelsius(t->process, values[3], sizeof(values[3])); }
+        else { copy_text_bounded(values[3], sizeof(values[3]), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN)); }
+        if (t->setpoint_valid) { format_decicelsius(t->setpoint, values[4], sizeof(values[4])); }
+        else { copy_text_bounded(values[4], sizeof(values[4]), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN)); }
+    } else {
+        const bool temperatures_last = cooling || running_hold(state);
+        names[3] = temperatures_last ? FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT : FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
+        format_observation_value(values[3], sizeof(values[3]),
+                                 temperatures_last ? &state->current_temperature_c : &state->target_temperature_c,
                                  FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
-    }
-    else {
-        names[4] = FURNACE_HMI_UI_STRING_UI_LAB_READING_ESTIMATED_POWER;
-        format_power_value(values[4], sizeof(values[4]), &state->estimated_power_kw_x100);
+        if (temperatures_last) {
+            names[4] = FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
+            format_observation_value(values[4], sizeof(values[4]), &state->target_temperature_c,
+                                     FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
+        }
+        else {
+            names[4] = FURNACE_HMI_UI_STRING_UI_LAB_READING_ESTIMATED_POWER;
+            format_power_value(values[4], sizeof(values[4]), &state->estimated_power_kw_x100);
+        }
     }
     for (size_t index = 0; index < FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT; ++index) {
         lv_label_set_text(explorer->running_reading_names[index], ui_string(names[index]));
@@ -5663,6 +5773,10 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
     explorer->cooling_toggle = NULL;
     lv_obj_t *phase = create_transparent_container(explorer->content);
     lv_obj_t *readings = lv_obj_create(explorer->content);
+    if (program_timing_live(explorer->state)) {
+        lv_obj_t *clocks = create_transparent_container(explorer->content);
+        if (!clocks || !make_program_clocks(explorer, clocks)) { return false; }
+    }
     lv_obj_t *middle = create_transparent_container(explorer->content);
     lv_obj_t *actions = create_transparent_container(explorer->content);
     mark_edge_row(actions, OPERATOR_EDGE_TOP);
@@ -5716,7 +5830,11 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
     const bool run_stopped = !link_lost && run_was_stopped(explorer);
     /* The phase decides: a finished run that still cools is never "complete" (M21-2b review). */
     const bool cooling_now = explorer->state->run_phase == FURNACE_HMI_RUN_PHASE_COOLING;
-    if (run_stopped && cooling_now) {
+    const bool limit_stop = program_timing_live(explorer->state) && explorer->state->timing.limit_stop;
+    if (limit_stop) {
+        phase_label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_RUNTIME_LIMIT);
+    }
+    else if (run_stopped && cooling_now) {
         phase_label = ui_string(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STOPPED_COOLING);
     }
     else if (run_complete && !cooling_now) {
@@ -5735,8 +5853,10 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
             ? explorer->state->fault_kind : FURNACE_HMI_FAULT_KIND_NONE]);
         phase_color = OPERATOR_THEME_RED_TEXT;
     }
-    if (create_label(phase, phase_label, &furnace_hmi_font_regular_14, phase_color) == NULL) {
-        return false;
+    lv_obj_t *phase_value = create_label(phase, phase_label, &furnace_hmi_font_regular_14, phase_color);
+    if (!phase_value) { return false; }
+    if (running_ramp(explorer->state) && !explorer->state->awaiting_decision && !run_fault && !limit_stop) {
+        explorer->ramp_title = phase_value;
     }
 
     /* One reading line above the visuals, in every view (web run-readings). */
@@ -5824,7 +5944,7 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
         : FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_PREVIEW;
     /* A faulted run stays until the operator stops it (owner 2026-11-11): no
      * Pause, only Stop. Without the link no command can be sent (web parity). */
-    const bool stopped = run_was_stopped(explorer) && !run_fault;
+    const bool stopped = run_was_stopped(explorer) && !run_fault && !limit_stop;
     const bool run_ended = run_complete || stopped;
     /* After Stop: Start again (the same program) beside Return Home. */
     lv_obj_t *primary = stopped
@@ -11700,6 +11820,9 @@ static bool rebuild_page(furnace_hmi_operator_screens_t *explorer)
     explorer->trajectory_uses_program_preview = false;
     memset(explorer->device_values, 0, sizeof(explorer->device_values));
     explorer->cooling_point_count = 0U;
+    explorer->ramp_title = NULL;
+    explorer->program_overrun = NULL;
+    memset(explorer->program_clocks, 0, sizeof(explorer->program_clocks));
     memset(explorer->running_reading_names, 0, sizeof(explorer->running_reading_names));
     memset(explorer->running_reading_values, 0, sizeof(explorer->running_reading_values));
     explorer->live_door = NULL;
@@ -13038,7 +13161,7 @@ static const char *start_reason_text(uint8_t reason, char *buffer, size_t capaci
 /* 0.1 degrees as "82.4". */
 static void format_decicelsius(int32_t decicelsius, char *buffer, size_t capacity)
 {
-    const int32_t magnitude = decicelsius < 0 ? -decicelsius : decicelsius;
+    const int64_t magnitude = decicelsius < 0 ? -(int64_t)decicelsius : decicelsius;
     char number[24];
     (void)snprintf(number, sizeof(number), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_DECIMAL_FORMAT),
                    (long)(magnitude / 10), (long)(magnitude % 10));
@@ -15134,6 +15257,9 @@ static bool update_observation(furnace_hmi_operator_screens_t *explorer, const f
         state->mode != explorer->observation.mode || state->run_state != explorer->observation.run_state ||
         state->stage_index != explorer->observation.stage_index || new_run ||
         state->stage_kind != explorer->observation.stage_kind || state->run_phase != explorer->observation.run_phase ||
+        program_timing_live(state) != program_timing_live(&explorer->observation) ||
+        state->timing.limit_stop != explorer->observation.timing.limit_stop ||
+        state->awaiting_decision != explorer->observation.awaiting_decision ||
         hold_title(state) != hold_title(&explorer->observation) ||
         state->fault_total != explorer->observation.fault_total || state->faults_known != explorer->observation.faults_known;
     /* WI-H13-c2 review F2: Health's Sensors follows the status, not only each health report. */

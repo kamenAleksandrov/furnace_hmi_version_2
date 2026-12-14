@@ -1,5 +1,48 @@
 # Project status
 
+## 2026-12-14 · WI-H03 ramp and runtime readings
+
+HMI `feat/h03-live-ramp` on #49. Tested code `a61e0e710b612e96d623bad2e9c1185f914fd09b`.
+REQ-FUN-025/028, readings portion of TEST-013/016. The controller already
+publishes the data in wire 0.18. Running shows the phase with the stage number,
+current holdback time and signed deviation during holdback, or wait time
+at target. The first row shows stage elapsed time, nominal time, delay,
+process temperature and setpoint. Only CHAMBER_AIR gets the chamber label.
+A second row shows run elapsed, nominal, accepted, used and hard limit.
+Hold keeps its own credit and countdown. The screen does not extrapolate
+timers or infer overrun from displayed seconds.
+
+**Evidence, SIMULATION ONLY**
+
+- Red before implementation. Missing model fields, native check 1301 and
+  browser Ramping assertion. Linux host CTest 14/14 applicable, native_sim
+  `tests/zephyr/operator` 21/21. The three Windows MSVC lab Debug presets
+  each passed 18/18 with smoke and geometry. Checked `ramp-holdback` and
+  `ramp-wait` captures and Chrome at 800x480, 800x640 and 1024x600.
+- `node tools/hmi_web_demo_p1_smoke.cjs` and
+  `node tools/hmi_web_demo_workflows.cjs` passed. A cooling playback tick
+  could move the hot-start fixture off its scripted temperature. Freeze
+  playback during that check. Lab and browser reports are scripted.
+- Paired native_sim workflows with firmware main `239ee46` from the paired
+  baseline, LVGL `85aa60d`. `tools/controller_workflow_check.py` passed
+  client 14/14 and operator 10/10 with no skips. The second hot start
+  enters a ramp (nominal and accepted 9200 s, hard limit 95600 s in this
+  simulation). The workflow compares all five runtime labels with STATUS,
+  then checks that elapsed time advances during Pause while runtime used
+  stays fixed. WSL logs and binary hashes in `verify-out/ramp-h03/`.
+
+**Review boundary** (firmware fault-management §8)
+
+| Category | Scope |
+|---|---|
+| Curing quality | Ramp phase and delay are controller observations. Neither arrival nor run completion certifies curing. |
+| Equipment protection | Fault 14 remains equipment-class. The controller flags overrun and ends the run at its boundary. The terminal view identifies that stop and omits the Start again shortcut. No override. |
+| Protective faults and operational inhibits | Unchanged controller authority, Stop, acknowledgement, interlocks and recovery. No new threshold, wire value or controller timing rule. |
+
+Qualified engineering review and physical verification remain open.
+The live readings do not close every outcome, decision or fault-category
+scenario in TEST-013/016. Next is degraded-mode presentation (REQ-FUN-022).
+
 ## 2026-12-14 · WI-H03 live program Hold, REQ-FUN-024 and TEST-012
 
 HMI `feat/h03-live-hold` on #48. Tested source `4592fbd7261f61570c53495e20f43e5f7e8997fc`.

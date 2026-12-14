@@ -729,6 +729,24 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
             if (capture_frame(display, context, directory, "running-time-both")) { return 6; }
             const furnace_hmi_dashboard_state_t original = context->explorer.observation;
             furnace_hmi_dashboard_state_t updated = original;
+            /* TEST-013 and TEST-016, SIMULATION ONLY. Independent controller clocks. */
+            updated.stage_kind = FURNACE_HMI_STAGE_KIND_HEATING;
+            updated.timing = (furnace_hmi_program_timing_t){
+                .present = true, .elapsed_s = 4332U, .nominal_s = 3600U, .accepted_s = 3900U,
+                .running_s = 4012U, .limit_s = 5400U, .overrun = true, .chamber = true,
+                .process_valid = true, .process = 1150, .setpoint_valid = true, .setpoint = 1245};
+            updated.ramp = (furnace_hmi_ramp_progress_t){
+                .present = true, .phase = 2U, .deviation = 95, .elapsed_s = 601U,
+                .nominal_s = 480U, .delay_s = 121U, .holdback_s = 19U};
+            if (!furnace_hmi_operator_screens_update(&context->explorer, &updated) ||
+                !reading_is(context, 2U, "Delay", "00:02:01") ||
+                capture_frame(display, context, directory, "ramp-holdback")) { return 6; }
+            updated.ramp.phase = 3U;
+            updated.ramp.target_wait_s = 37U;
+            updated.timing.setpoint = 1600;
+            if (!furnace_hmi_operator_screens_update(&context->explorer, &updated) ||
+                capture_frame(display, context, directory, "ramp-wait")) { return 6; }
+            updated = original;
             /* TEST-012, SIMULATION ONLY. Check both the long condition and the countdown. */
             updated.stage_kind = FURNACE_HMI_STAGE_KIND_HOLD;
             updated.hold = (furnace_hmi_hold_progress_t){.present = true, .phase = 4U, .condition = 3U,

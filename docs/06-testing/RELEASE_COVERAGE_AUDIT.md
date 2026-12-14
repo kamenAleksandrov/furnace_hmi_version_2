@@ -21,7 +21,7 @@ The workflows are well covered: 8 of 8 operator workflows and 13 of 14 client wo
 ## Gaps that need work only (no decision)
 
 1. **Live Hold presentation (REQ-FUN-024, CTRL-HOLD-QUALIFICATION).** *2026-12-14 follow-up on WI-H03, branch 4592fbd.* TEST-012 now covers the host implementation. See TRACEABILITY and STATUS for verification limits. **Original audit finding.** The screens show the stage kind only. Hold qualifying, treatment started and the treatment countdown are not presented; they appear only as Device log texts and in run records. The WI-H03 notes say Hold presentation is implemented on main; the code does not bear that out. *Needs:* the controller fields on the wire (check the interface) and a screen and check.
-2. **Live run readings (REQ-FUN-025, REQ-FUN-028).** Holdback, nominal time, tracking deviation, runtime limit and accepted duration are on the wire (`wire_messages.h:322-324`) but not in the dashboard model.
+2. **Live run readings (REQ-FUN-025, REQ-FUN-028).** *2026-12-14 follow-up on WI-H03, HMI a61e0e7.* The live readings now have host evidence. See TRACEABILITY and STATUS for coverage limits. **Original audit finding.** Holdback, nominal time, tracking deviation, runtime limit and accepted duration are on the wire (`wire_messages.h:322-324`) but not in the dashboard model.
 3. **Degraded mode (REQ-FUN-022, CTRL-SENSOR-FAULT).** `operating_mode` is decoded by the client and not presented.
 4. **Start safeguards (REQ-FUN-018, REQ-FUN-021).** No test shows that no Start is sent after a reconnect or restart, or that Confirm is disabled on stale telemetry.
 5. **Celsius, power wording (REQ-FUN-014, REQ-NFR-007).** Only described; a check of the unit and of the removed power caption is cheap.

@@ -408,6 +408,12 @@ void furnace_hmi_controller_dashboard_state(const furnace_hmi_controller_observa
         s->stage_kind = (o->stage_kind == STAGE_HEATING) ? FURNACE_HMI_STAGE_KIND_HEATING
                         : (o->stage_kind == STAGE_HOLD)  ? FURNACE_HMI_STAGE_KIND_HOLD
                                                          : FURNACE_HMI_STAGE_KIND_UNKNOWN;
+        if (validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT && s->mode == FURNACE_HMI_MACHINE_MODE_PROGRAM) {
+            s->timing = o->timing;
+            if (s->run_phase == FURNACE_HMI_RUN_PHASE_CURING && s->stage_kind == FURNACE_HMI_STAGE_KIND_HEATING) {
+                s->ramp = o->ramp;
+            }
+        }
         if (validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT &&
             s->mode == FURNACE_HMI_MACHINE_MODE_PROGRAM && s->run_phase == FURNACE_HMI_RUN_PHASE_CURING &&
             s->stage_kind == FURNACE_HMI_STAGE_KIND_HOLD && o->hold.present) {

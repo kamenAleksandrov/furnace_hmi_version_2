@@ -67,6 +67,7 @@ typedef struct {
     int64_t status_wall_ms;
     struct furnace_wire_start_status status_start;
     struct furnace_wire_hold_progress hold;
+    struct furnace_wire_ramp_progress ramp;
     /* SETTINGS_REQUEST (M21-7d), which the client sends by itself. */
     size_t settings_sent;
     uint32_t last_settings_id;
@@ -388,6 +389,14 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     s->start = fx.status_start;
     s->hold_progress_present = fx.hold.hold_phase != 0U;
     s->hold_progress = fx.hold;
+    s->ramp_progress_present = fx.ramp.ramp_phase != 0U;
+    s->ramp_progress = fx.ramp;
+    s->run_status.run_nominal_s = 3600U;
+    s->run_status.accepted_s = 3900U;
+    s->run_status.running_s = 4012U;
+    s->run_status.runtime_limit_s = 5400U;
+    s->run_status.process_role = 1U;
+    s->run_status.review_flags = 1U << 14;
     s->measured_temperature.value = temperature;
     s->measured_temperature.validity = validity;
     s->measured_temperature.age_ms = 120U;
@@ -641,6 +650,29 @@ static void hold_observation(void)
     send_status(11U, 1200, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
     advance(10U);
     EXPECT(!obs()->hold.present && obs()->hold.remaining_s == 0U, "no retained countdown");
+    end();
+}
+
+/* Verifies: REQ-FUN-025, REQ-FUN-028, TEST-013, TEST-016. */
+static void ramp_observation(void)
+{
+    begin("program timing and ramp from STATUS");
+    fx.ramp = (struct furnace_wire_ramp_progress){.ramp_phase = 2U, .tracking_deviation = -17,
+        .stage_elapsed_s = 601U, .ramp_nominal_s = 480U, .ramp_delay_s = 121U,
+        .holdback_s = 19U, .target_wait_s = 7U};
+    synchronize(SESSION_A, 10U);
+    EXPECT(obs()->ramp.present && obs()->ramp.phase == 2U && obs()->ramp.deviation == -17 &&
+               obs()->ramp.elapsed_s == 601U && obs()->ramp.nominal_s == 480U &&
+               obs()->ramp.delay_s == 121U && obs()->ramp.holdback_s == 19U &&
+               obs()->ramp.target_wait_s == 7U, "signed deviation and independent ramp clocks");
+    EXPECT(obs()->timing.nominal_s == 3600U && obs()->timing.accepted_s == 3900U &&
+               obs()->timing.running_s == 4012U && obs()->timing.limit_s == 5400U &&
+               obs()->timing.overrun && obs()->timing.chamber && obs()->timing.process == 1234,
+           "program clocks and chamber");
+    fx.ramp.ramp_phase = 0U;
+    send_status(11U, 1200, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+    advance(10U);
+    EXPECT(!obs()->ramp.present && obs()->ramp.delay_s == 0U, "no retained ramp");
     end();
 }
 
@@ -4787,6 +4819,7 @@ int controller_client_tests_run(void)
     hello_retry();
     handshake_to_current();
     incompatible_version();
+    ramp_observation();
     hold_observation();
     silence_to_stale();
     reconnect_same_session();
