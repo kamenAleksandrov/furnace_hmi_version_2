@@ -11907,6 +11907,28 @@ static bool update_header(furnace_hmi_operator_screens_t *explorer)
     if (explorer == NULL || explorer->state_strip_line == NULL) {
         return false;
     }
+    /* STATUS reports the mode, measurement warning and inhibition independently.
+     * A channel fault alone implies neither degraded mode nor permission to heat. */
+    const furnace_hmi_dashboard_state_t *s = explorer->state;
+    const bool flags[] = {s->degraded, s->restrictions_unknown, s->measurement_warning, s->heating_inhibited};
+    static const furnace_hmi_ui_string_id_t labels[] = {
+        FURNACE_HMI_UI_STRING_UI_LAB_DEGRADED, FURNACE_HMI_UI_STRING_UI_LAB_RESTRICTIONS_UNKNOWN,
+        FURNACE_HMI_UI_STRING_UI_LAB_MEASUREMENT_WARNING, FURNACE_HMI_UI_STRING_UI_LAB_HEATING_INHIBITED
+    };
+    char text[256] = "";
+    if (state_is_current(s) && (s->degraded || s->restrictions_unknown || s->measurement_warning)) {
+        for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
+            if (!flags[i]) { continue; }
+            const size_t used = strlen(text);
+            (void)snprintf(text + used, sizeof(text) - used, "%s%s",
+                           used ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_LIST_SEPARATOR) : "", ui_string(labels[i]));
+        }
+    }
+    if (strcmp(lv_label_get_text(explorer->sensor_status), text) != 0) {
+        lv_label_set_text(explorer->sensor_status, text);
+    }
+    if (text[0]) { lv_obj_remove_flag(explorer->sensor_status, LV_OBJ_FLAG_HIDDEN); }
+    else { lv_obj_add_flag(explorer->sensor_status, LV_OBJ_FLAG_HIDDEN); }
     operator_theme_light_strip(explorer->state_strip_line, explorer->state_strip_glow,
                              explorer->manual_light_on);
     return true;
@@ -12902,7 +12924,7 @@ static uint32_t faults_signature(const furnace_hmi_operator_screens_t *explorer)
     uint32_t sum = 2166136261U;
     const uint32_t parts[] = { state->faults_known, state->fault_count, state->fault_total,
                                explorer->command_awaiting, state_is_current(state), stop_in_progress(explorer),
-                               state->faults_outdated };
+                               state->faults_outdated, state->heating_inhibited };
     for (size_t index = 0U; index < sizeof(parts) / sizeof(parts[0]); ++index) {
         sum = (sum ^ parts[index]) * 16777619U;
     }
@@ -12913,6 +12935,7 @@ static uint32_t faults_signature(const furnace_hmi_operator_screens_t *explorer)
                                ((uint32_t)f->acknowledged << 26) | ((uint32_t)f->continuable << 27) |
                                ((uint32_t)f->covered << 28);
         sum = (sum ^ entry) * 16777619U;
+        sum = (sum ^ f->fault_class) * 16777619U;
         sum = (sum ^ f->covered_repeats) * 16777619U;
         sum = (sum ^ f->cover_exhaustions) * 16777619U;
     }
@@ -12928,6 +12951,49 @@ static bool fault_offers(const furnace_hmi_fault_entry_t *f, int action)
     return action == OPERATOR_ACTION_FAULT_ACKNOWLEDGE
                ? !f->acknowledged
                : f->acknowledged && f->latched && f->recovery == FURNACE_HMI_FAULT_RECOVERY_OPERATOR;
+}
+
+/* Only SENSOR_CHANNEL (3) uses source as a channel. Process faults 1 and 2
+ * name the measurement without pretending to identify a physical sensor. */
+static bool sensor_detail(lv_obj_t *texts, const furnace_hmi_fault_entry_t *f)
+{
+    char fallback[32], detail[128];
+    const char *classification = operator_fault_class(f->fault_class, fallback, sizeof(fallback));
+    if (f->fault_id == 3U) {
+        (void)snprintf(detail, sizeof(detail), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CHANNEL_FORMAT),
+                       (unsigned)f->source, classification);
+        classification = detail;
+    }
+    if (!panel_text(texts, classification, &furnace_hmi_font_regular_14, OPERATOR_TEXT)) { return false; }
+    if (f->fault_class == 3U && f->latched) {
+        if (!panel_text(texts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CRITICAL),
+                        &furnace_hmi_font_regular_13, OPERATOR_THEME_AMBER_TEXT)) { return false; }
+    } else if (f->fault_class == 1U && f->active) {
+        if (!panel_text(texts, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_WARNING),
+                        &furnace_hmi_font_regular_13, OPERATOR_MUTED)) { return false; }
+    }
+    furnace_hmi_ui_string_id_t guidance;
+    switch (f->recovery) {
+    case FURNACE_HMI_FAULT_RECOVERY_AWAIT_CLEAR:
+        guidance = FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_CLEAR;
+        break;
+    case FURNACE_HMI_FAULT_RECOVERY_RESUME:
+        guidance = FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_RESUME;
+        break;
+    case FURNACE_HMI_FAULT_RECOVERY_OPERATOR:
+        if (!f->latched) { return true; }
+        guidance = f->acknowledged ? FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_RECOVERY
+                                   : FURNACE_HMI_UI_STRING_UI_LAB_SENSOR_ACK;
+        break;
+    default: return true;
+    }
+    return panel_text(texts, ui_string(guidance), &furnace_hmi_font_regular_13, OPERATOR_MUTED) != NULL;
+}
+
+static bool fault_command_available(const furnace_hmi_operator_screens_t *explorer)
+{
+    return state_is_current(explorer->state) && explorer->state->faults_known &&
+           !explorer->state->faults_outdated && !explorer->command_awaiting && !stop_in_progress(explorer);
 }
 
 /* One entry: its name, its state, and the actions the controller allows (ADR-0018). */
@@ -12962,6 +13028,10 @@ static bool add_fault_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *li
         panel_text(texts, status, &furnace_hmi_font_regular_13, OPERATOR_MUTED) == NULL) {
         return false;
     }
+    if (f->fault_id >= 1U && f->fault_id <= 3U && state_is_current(explorer->state) &&
+        !explorer->state->faults_outdated && !sensor_detail(texts, f)) {
+        return false;
+    }
     /* WI-F03: what a Continue covered, for this run or earlier, and whether its cover ran out. */
     if (f->covered || f->covered_repeats > 0U) {
         char cover[96];
@@ -12989,8 +13059,7 @@ static bool add_fault_row(furnace_hmi_operator_screens_t *explorer, lv_obj_t *li
                    OPERATOR_MUTED) == NULL) {
         return false;
     }
-    const bool can_send = state_is_current(explorer->state) && !explorer->command_awaiting &&
-                          !stop_in_progress(explorer) && !explorer->state->faults_outdated;
+    const bool can_send = fault_command_available(explorer);
     /* The action names the entry, never its place in a list that may change (review L1). */
     const int entry = (int)f->fault_id | ((int)f->source << 8);
     lv_obj_t *action = NULL;
@@ -13035,7 +13104,15 @@ static bool open_faults(furnace_hmi_operator_screens_t *explorer)
     lv_obj_set_flex_flow(list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(list, 10, LV_PART_MAIN);
     lv_obj_add_flag(list, LV_OBJ_FLAG_SCROLLABLE);
-    if (!state->faults_known || state->fault_count == 0U) {
+    if (!state_is_current(state) || state->faults_outdated) {
+        (void)panel_text(list, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_FAULT_REFRESHING),
+                         &furnace_hmi_font_regular_14, OPERATOR_THEME_AMBER_TEXT);
+    } else if (state->heating_inhibited) {
+        (void)panel_text(list, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_HEATING_INHIBITED),
+                         &furnace_hmi_font_regular_14, OPERATOR_THEME_AMBER_TEXT);
+    }
+    if (state_is_current(state) && !state->faults_outdated &&
+        (!state->faults_known || state->fault_count == 0U)) {
         (void)panel_text(list, ui_string(state->faults_known ? FURNACE_HMI_UI_STRING_UI_LAB_FAULTS_NONE
                                                              : FURNACE_HMI_UI_STRING_UI_LAB_FAULTS_UNAVAILABLE),
                          &furnace_hmi_font_regular_14, OPERATOR_TEXT);
@@ -14574,6 +14651,7 @@ static void apply_action(
     case OPERATOR_ACTION_FAULT_RECOVER:
         /* Requests only: the entry changes when the controller reports it (ADR-0018). */
     {
+        if (!fault_command_available(explorer)) { break; }
         /* The entry the operator saw, by its ID: gone or changed, nothing is sent (review L1). */
         const furnace_hmi_fault_entry_t *entry = NULL;
         for (uint8_t index = 0U; index < explorer->state->fault_count; ++index) {
@@ -15080,6 +15158,15 @@ bool furnace_hmi_operator_screens_create(
     explorer->header_actions[0].value = 0;
     lv_obj_add_event_cb(explorer->state_strip, action_callback, LV_EVENT_CLICKED,
                         &explorer->header_actions[0]);
+
+    explorer->sensor_status = create_label(explorer->root, "", &furnace_hmi_font_semibold_15,
+                                           OPERATOR_THEME_AMBER_TEXT);
+    if (!explorer->sensor_status) {
+        furnace_hmi_operator_screens_destroy(explorer);
+        return false;
+    }
+    lv_obj_set_width(explorer->sensor_status, lv_pct(100));
+    lv_obj_set_style_text_align(explorer->sensor_status, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
 
     /* Bottom navigation: four separate tiles on the page, 8 px apart. */
     explorer->nav = create_transparent_container(explorer->root);

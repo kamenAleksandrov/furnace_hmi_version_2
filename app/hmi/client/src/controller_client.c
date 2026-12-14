@@ -1367,6 +1367,7 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
     o->measurement_state = s->equipment.measurement_state;
     o->measurement_qualified_s = s->run_status.measurement_qualified_s;
     o->operating_mode = s->operating_mode;
+    o->restrictions_count = s->restrictions_count;
     o->run_state = s->run_status.run_state;
     o->session_kind = s->run_status.session_kind;
     o->run_id = s->run_status.run_id;

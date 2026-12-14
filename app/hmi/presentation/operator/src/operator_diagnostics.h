@@ -54,6 +54,9 @@ void operator_history_since_start(uint64_t mono_ms, char *buffer, size_t capacit
 void operator_history_parameters(const furnace_hmi_controller_history_entry_t *entry, char *buffer,
                                  size_t capacity);
 
+/* The same controller classification in the live list and event history. */
+const char *operator_fault_class(uint32_t code, char *buffer, size_t capacity);
+
 /* A controller fault's name: the catalogue's text for its ID, or its number. */
 const char *operator_fault_title(uint8_t fault_id, char *buffer, size_t capacity);
 

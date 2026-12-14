@@ -277,6 +277,7 @@ typedef struct {
 typedef struct {
     uint8_t fault_id;
     uint8_t source;
+    uint8_t fault_class;
     bool active;
     bool latched;
     bool acknowledged;
@@ -379,6 +380,11 @@ typedef struct {
      * list arrives; at most FURNACE_HMI_DASHBOARD_MAX_FAULTS of fault_total.
      */
     bool faults_known;
+    /** Independent current STATUS indications. A sensor warning does not imply degraded operation. */
+    bool degraded;
+    bool restrictions_unknown;
+    bool measurement_warning;
+    bool heating_inhibited;
     /** A fault changed and the list is being asked for again: actions wait for it. */
     bool faults_outdated;
     uint8_t fault_count;

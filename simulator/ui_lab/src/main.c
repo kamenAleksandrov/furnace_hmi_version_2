@@ -729,6 +729,14 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
             if (capture_frame(display, context, directory, "running-time-both")) { return 6; }
             const furnace_hmi_dashboard_state_t original = context->explorer.observation;
             furnace_hmi_dashboard_state_t updated = original;
+            /* TEST-011, SIMULATION ONLY. Exercise the longest status line. */
+            updated.degraded = true;
+            updated.restrictions_unknown = true;
+            updated.measurement_warning = true;
+            updated.heating_inhibited = true;
+            if (!furnace_hmi_operator_screens_update(&context->explorer, &updated) ||
+                capture_frame(display, context, directory, "sensor-degraded")) { return 6; }
+            updated = original;
             /* TEST-013 and TEST-016, SIMULATION ONLY. Independent controller clocks. */
             updated.stage_kind = FURNACE_HMI_STAGE_KIND_HEATING;
             updated.timing = (furnace_hmi_program_timing_t){

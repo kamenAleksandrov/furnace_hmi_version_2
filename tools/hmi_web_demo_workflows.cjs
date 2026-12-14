@@ -203,6 +203,13 @@ async function workflows({evaluate, waitFor, exceptions}) {
 
   // W7 Faults: a sensor fault, its alert, the Faults dialog, Stop, then the faults answered from Home.
   step('W7 sensor fault');
+  // TEST-011 / REQ-FUN-022. Script STATUS independently of the sensor fault.
+  await evaluate("demoFixtures.operatingMode=2;demoFixtures.restrictions=[77];demoFixtures.measurementWarning=true;render()");
+  assert(await evaluate("wf.shows('Degraded operation')&&wf.shows('Unrecognized restrictions')&&wf.shows('Measurement warning')"));
+  await evaluate("demoFixtures.operatingMode=1;demoFixtures.restrictions=[];render()");
+  assert(await evaluate("!wf.shows('Degraded operation')&&wf.shows('Measurement warning')"));
+  await evaluate("demoFixtures.measurementWarning=false;render()");
+  assert(await evaluate("!wf.shows('Measurement warning')"));
   await evaluate("playScenario('sensor-fault')");
   await waitFor("!!demoRun&&demoRun.phase==='fault'&&wf.dialog().open", 900);
   await closeDialog();
@@ -210,6 +217,10 @@ async function workflows({evaluate, waitFor, exceptions}) {
   await evaluate("wf.click(t('UI_LAB_FAULTS_BUTTON_FORMAT',demoFaults.length))");
   assert(await evaluate("wf.shows(t('UI_LAB_FAULTS_TITLE'))&&wf.shows(t('UI_LAB_FAULT_3'))"),
          'the sensor fault is not listed');
+  assert(await evaluate("wf.dialog().textContent.includes('Sensor channel 0')&&wf.dialog().textContent.includes('critical, latched')&&wf.dialog().textContent.includes('Acknowledgement does not clear the fault.')"));
+  await evaluate("[...wf.dialog().querySelectorAll('.fault-row')].find(row=>row.textContent.includes('Sensor channel 0')).querySelector('button').click()");
+  assert(await evaluate("demoRun.phase==='fault'&&demoFaults.some(f=>f.id===3&&f.latched&&f.acknowledged)&&wf.shows(t('UI_LAB_SENSOR_RECOVERY'))"));
+
   await closeDialog();
   await evaluate('stopScenario()');
   await tap('UI_LAB_STOP_PREVIEW');

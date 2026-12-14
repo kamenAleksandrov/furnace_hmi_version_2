@@ -212,7 +212,8 @@ static void map_faults(const furnace_hmi_controller_observation_t *o, furnace_hm
         const furnace_hmi_controller_fault_t *f = &o->faults[i];
 
         s->faults[i] = (furnace_hmi_fault_entry_t){
-            .fault_id = f->fault_id, .source = f->source, .active = f->condition_active,
+            .fault_id = f->fault_id, .source = f->source, .fault_class = f->fault_class,
+            .active = f->condition_active,
             .latched = f->latched, .acknowledged = f->acknowledged, .continuable = f->continuable,
             .recovery = recovery_of(f->recovery), .covered = f->covered,
             .covered_repeats = f->covered_repeats, .cover_exhaustions = f->cover_exhaustions,
@@ -359,6 +360,12 @@ void furnace_hmi_controller_dashboard_state(const furnace_hmi_controller_observa
                    ? FURNACE_HMI_VALUE_VALIDITY_CURRENT
                    : FURNACE_HMI_VALUE_VALIDITY_STALE;
     s->state_revision = o->status_sequence;
+    if (validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT) {
+        s->degraded = o->operating_mode == 2U; /* DEGRADED, controller wire format 0.18 */
+        s->restrictions_unknown = o->restrictions_count != 0U; /* No codes defined in 0.18. */
+        s->measurement_warning = o->warning_active;
+        s->heating_inhibited = o->heating_inhibited;
+    }
 
     map_run(o, s);
     map_faults(o, s);
