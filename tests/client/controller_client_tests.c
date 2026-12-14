@@ -66,6 +66,7 @@ typedef struct {
     uint8_t status_wall_state;
     int64_t status_wall_ms;
     struct furnace_wire_start_status status_start;
+    struct furnace_wire_hold_progress hold;
     /* SETTINGS_REQUEST (M21-7d), which the client sends by itself. */
     size_t settings_sent;
     uint32_t last_settings_id;
@@ -385,6 +386,8 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     s->wall_state = fx.status_wall_state;
     s->wall_ms = fx.status_wall_ms;
     s->start = fx.status_start;
+    s->hold_progress_present = fx.hold.hold_phase != 0U;
+    s->hold_progress = fx.hold;
     s->measured_temperature.value = temperature;
     s->measured_temperature.validity = validity;
     s->measured_temperature.age_ms = 120U;
@@ -618,6 +621,26 @@ static void incompatible_version(void)
     EXPECT(!obs()->identity_known, "no session from a refusal");
     advance(2000U);
     EXPECT(sent_since(0U, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 0U, "nothing but HELLO");
+    end();
+}
+
+/* Verifies: REQ-FUN-024, TEST-012. A missing group replaces the previous sample. */
+static void hold_observation(void)
+{
+    begin("Hold progress from STATUS");
+    fx.hold = (struct furnace_wire_hold_progress){
+        .hold_phase = 2U, .hold_condition = 2U, .stage_elapsed_s = 401U,
+        .qualification_elapsed_s = 8U, .treatment_credited_s = 121U,
+        .treatment_remaining_s = 239U, .interruption_count = 1U};
+    synchronize(SESSION_A, 10U);
+    EXPECT(obs()->hold.present && obs()->hold.phase == 2U && obs()->hold.condition == 2U &&
+               obs()->hold.elapsed_s == 401U && obs()->hold.qualification_s == 8U &&
+               obs()->hold.credited_s == 121U && obs()->hold.remaining_s == 239U &&
+               obs()->hold.interruptions == 1U, "independent controller clocks");
+    fx.hold.hold_phase = 0U;
+    send_status(11U, 1200, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+    advance(10U);
+    EXPECT(!obs()->hold.present && obs()->hold.remaining_s == 0U, "no retained countdown");
     end();
 }
 
@@ -4764,6 +4787,7 @@ int controller_client_tests_run(void)
     hello_retry();
     handshake_to_current();
     incompatible_version();
+    hold_observation();
     silence_to_stale();
     reconnect_same_session();
     controller_restart();

@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1396 of 1396 strings; missing entries are NULL and fall back to English. */
+/* en: 1419 of 1419 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -458,6 +458,29 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_EPOXY_3] = "Epoxy system 3",
     [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HEATING] = "Heating",
     [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HOLD] = "Hold",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_APPROACH] = "Approaching Hold",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_WAIT] = "Waiting for stability",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_QUALIFY] = "Qualifying",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_REQUALIFY] = "Requalifying",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_ACTIVE] = "Treating",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_OUTSIDE] = "Out of tolerance",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_INTERRUPTED] = "Interrupted",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_COMPLETE] = "Hold complete",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_UNKNOWN] = "Hold unavailable",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CONDITION] = "Condition",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_NO_SAMPLE] = "No sample",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_IN] = "In band",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LOW] = "Below band",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_HIGH] = "Above band",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_INVALID] = "Invalid",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STALE] = "Stale",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CLOCK] = "Clock error",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_SUSPENDED] = "Suspended",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STAGE] = "Stage",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CREDIT] = "Credited",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT] = "Hold left",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STABLE] = "Stable",
+    [FURNACE_HMI_UI_STRING_UI_LAB_HOLD_TIME_FORMAT] = "%02u:%02u:%02u",
     [FURNACE_HMI_UI_STRING_UI_LAB_STAGE_COOLING] = "Cooling",
     [FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_SUMMARY_FORMAT] = "%u stages | %s | %s",
     [FURNACE_HMI_UI_STRING_UI_LAB_FIELD_TEXT_FORMAT] = "%s: %s",

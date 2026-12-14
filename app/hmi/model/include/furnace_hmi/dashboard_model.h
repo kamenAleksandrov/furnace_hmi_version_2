@@ -103,6 +103,19 @@ typedef enum {
     FURNACE_HMI_STAGE_KIND_COUNT,
 } furnace_hmi_stage_kind_t;
 
+/** STATUS hold_progress, wire 0.18. All clocks are controller seconds.
+ * Unknown phase and condition values must never enable a countdown. */
+typedef struct {
+    bool present;
+    uint8_t phase;
+    uint8_t condition;
+    uint32_t elapsed_s;
+    uint32_t qualification_s;
+    uint32_t credited_s;
+    uint32_t remaining_s;
+    uint32_t interruptions;
+} furnace_hmi_hold_progress_t;
+
 /**
  * Controller-reported result of evaluating a proposed run against its
  * maintenance/service policy. The HMI can explain this observation and can
@@ -295,6 +308,7 @@ typedef struct {
     uint8_t stage_count;
     char stage_name[FURNACE_HMI_STAGE_NAME_CAPACITY];
     furnace_hmi_stage_kind_t stage_kind;
+    furnace_hmi_hold_progress_t hold;
 
     furnace_hmi_i32_value_t current_temperature_c;
     furnace_hmi_i32_value_t target_temperature_c;

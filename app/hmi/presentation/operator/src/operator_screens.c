@@ -5483,8 +5483,95 @@ static void format_power_value(char *text, size_t capacity, const furnace_hmi_i3
     }
 }
 
+/* STATUS hold_progress, wire 0.18. The condition may suspend credit before the
+ * controller changes phase (PROF-17). Never infer treatment from a clock. */
+enum { HOLD_AWAITING = 1, HOLD_QUALIFYING, HOLD_TREATING, HOLD_INTERRUPTED, HOLD_COMPLETED };
+enum { HOLD_NO_SAMPLE = 1, HOLD_IN_BAND, HOLD_BELOW, HOLD_ABOVE, HOLD_INVALID,
+       HOLD_STALE, HOLD_CLOCK_ANOMALY, HOLD_SUSPENDED };
+
+static bool running_hold(const furnace_hmi_dashboard_state_t *s)
+{
+    return s->mode == FURNACE_HMI_MACHINE_MODE_PROGRAM &&
+           s->run_phase == FURNACE_HMI_RUN_PHASE_CURING && s->stage_kind == FURNACE_HMI_STAGE_KIND_HOLD;
+}
+
+static furnace_hmi_ui_string_id_t hold_title(const furnace_hmi_dashboard_state_t *s)
+{
+    const furnace_hmi_hold_progress_t *h = &s->hold;
+    if (!running_hold(s) || !state_is_current(s) || !h->present) {
+        return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_UNKNOWN;
+    }
+    if (s->run_state == FURNACE_HMI_RUN_STATE_PAUSED || h->condition == HOLD_SUSPENDED) {
+        return FURNACE_HMI_UI_STRING_UI_LAB_STATE_PAUSED;
+    }
+    const bool outside = h->condition == HOLD_BELOW || h->condition == HOLD_ABOVE;
+    switch (h->phase) {
+    case HOLD_AWAITING:
+        return outside ? FURNACE_HMI_UI_STRING_UI_LAB_HOLD_APPROACH : FURNACE_HMI_UI_STRING_UI_LAB_HOLD_WAIT;
+    case HOLD_QUALIFYING:
+    case HOLD_TREATING:
+        if (outside) { return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_OUTSIDE; }
+        if (h->condition != HOLD_IN_BAND || s->run_state != FURNACE_HMI_RUN_STATE_RUNNING || s->awaiting_decision) {
+            return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_INTERRUPTED;
+        }
+        if (h->phase == HOLD_TREATING) { return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_ACTIVE; }
+        return h->credited_s || h->interruptions ? FURNACE_HMI_UI_STRING_UI_LAB_HOLD_REQUALIFY
+                                                : FURNACE_HMI_UI_STRING_UI_LAB_HOLD_QUALIFY;
+    case HOLD_INTERRUPTED: return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_INTERRUPTED;
+    case HOLD_COMPLETED: return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_COMPLETE;
+    default: return FURNACE_HMI_UI_STRING_UI_LAB_HOLD_UNKNOWN;
+    }
+}
+
+static void hold_clock(char *text, size_t capacity, uint32_t seconds)
+{
+    (void)snprintf(text, capacity, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_TIME_FORMAT),
+                   (unsigned)(seconds / 3600U), (unsigned)(seconds / 60U % 60U), (unsigned)(seconds % 60U));
+}
+
+static void hold_readings(const furnace_hmi_dashboard_state_t *s, furnace_hmi_ui_string_id_t *names,
+                          char values[][32])
+{
+    static const furnace_hmi_ui_string_id_t conditions[] = {
+        [0] = FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN,
+        [HOLD_NO_SAMPLE] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_NO_SAMPLE,
+        [HOLD_IN_BAND] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_IN,
+        [HOLD_BELOW] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LOW,
+        [HOLD_ABOVE] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_HIGH,
+        [HOLD_INVALID] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_INVALID,
+        [HOLD_STALE] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STALE,
+        [HOLD_CLOCK_ANOMALY] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CLOCK,
+        [HOLD_SUSPENDED] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_SUSPENDED,
+    };
+    const furnace_hmi_hold_progress_t *h = &s->hold;
+    const furnace_hmi_ui_string_id_t title = hold_title(s);
+    names[0] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STAGE;
+    names[1] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CREDIT;
+    names[2] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CONDITION;
+    if (!state_is_current(s) || !h->present) {
+        for (size_t i = 0; i < 3; ++i) {
+            copy_text_bounded(values[i], sizeof(values[i]), ui_string(FURNACE_HMI_UI_STRING_DASHBOARD_UNKNOWN));
+        }
+        return;
+    }
+    hold_clock(values[0], sizeof(values[0]), h->elapsed_s);
+    hold_clock(values[1], sizeof(values[1]), h->credited_s);
+    if (title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_ACTIVE) {
+        names[2] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT;
+        hold_clock(values[2], sizeof(values[2]), h->remaining_s);
+    } else if (title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_QUALIFY ||
+               title == FURNACE_HMI_UI_STRING_UI_LAB_HOLD_REQUALIFY) {
+        names[2] = FURNACE_HMI_UI_STRING_UI_LAB_HOLD_STABLE;
+        hold_clock(values[2], sizeof(values[2]), h->qualification_s);
+    } else {
+        const size_t index = h->condition < sizeof(conditions) / sizeof(conditions[0]) ? h->condition : 0U;
+        copy_text_bounded(values[2], sizeof(values[2]), ui_string(conditions[index]));
+    }
+}
+
 /* One line of label/value readings from current controller observations.
- * Curing: Elapsed, Remaining, Current, Target, Est. power. Automatic cooling
+ * Hold: stage, credit, phase detail and both temperatures. Other curing stages
+ * show Elapsed, Remaining, Current, Target and Est. power. Automatic cooling
  * keeps curing Elapsed and adds only cooling time and its estimate, so no
  * label is repeated. */
 static void update_running_readings(furnace_hmi_operator_screens_t *explorer)
@@ -5496,26 +5583,31 @@ static void update_running_readings(furnace_hmi_operator_screens_t *explorer)
     const bool cooling = state->run_phase == FURNACE_HMI_RUN_PHASE_COOLING;
     furnace_hmi_ui_string_id_t names[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT];
     char values[FURNACE_HMI_OPERATOR_RUNNING_READING_COUNT][32];
-    names[0] = FURNACE_HMI_UI_STRING_UI_LAB_ELAPSED;
-    format_running_time_value(values[0], sizeof(values[0]), &state->elapsed_seconds);
-    if (cooling) {
-        names[1] = FURNACE_HMI_UI_STRING_UI_LAB_READING_COOLING;
-        format_running_time_value(values[1], sizeof(values[1]), &state->cooling_elapsed_seconds);
-        names[2] = FURNACE_HMI_UI_STRING_UI_LAB_READING_EST_REMAINING;
-        format_running_time_value(values[2], sizeof(values[2]), &state->cooling_remaining_seconds);
+    if (running_hold(state)) {
+        hold_readings(state, names, values);
+    } else {
+        names[0] = FURNACE_HMI_UI_STRING_UI_LAB_ELAPSED;
+        format_running_time_value(values[0], sizeof(values[0]), &state->elapsed_seconds);
+        if (cooling) {
+            names[1] = FURNACE_HMI_UI_STRING_UI_LAB_READING_COOLING;
+            format_running_time_value(values[1], sizeof(values[1]), &state->cooling_elapsed_seconds);
+            names[2] = FURNACE_HMI_UI_STRING_UI_LAB_READING_EST_REMAINING;
+            format_running_time_value(values[2], sizeof(values[2]), &state->cooling_remaining_seconds);
+        }
+        else {
+            names[1] = FURNACE_HMI_UI_STRING_UI_LAB_REMAINING;
+            format_running_time_value(values[1], sizeof(values[1]), &state->remaining_seconds);
+            names[2] = FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT;
+            format_observation_value(values[2], sizeof(values[2]), &state->current_temperature_c,
+                                     FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
+        }
     }
-    else {
-        names[1] = FURNACE_HMI_UI_STRING_UI_LAB_REMAINING;
-        format_running_time_value(values[1], sizeof(values[1]), &state->remaining_seconds);
-        names[2] = FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT;
-        format_observation_value(values[2], sizeof(values[2]), &state->current_temperature_c,
-                                 FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
-    }
-    names[3] = cooling ? FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT : FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
+    const bool temperatures_last = cooling || running_hold(state);
+    names[3] = temperatures_last ? FURNACE_HMI_UI_STRING_UI_LAB_READING_CURRENT : FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
     format_observation_value(values[3], sizeof(values[3]),
-                             cooling ? &state->current_temperature_c : &state->target_temperature_c,
+                             temperatures_last ? &state->current_temperature_c : &state->target_temperature_c,
                              FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
-    if (cooling) {
+    if (temperatures_last) {
         names[4] = FURNACE_HMI_UI_STRING_UI_LAB_READING_TARGET;
         format_observation_value(values[4], sizeof(values[4]), &state->target_temperature_c,
                                  FURNACE_HMI_UI_STRING_UI_LAB_VALUE_FORMAT_NUMBER);
@@ -5610,6 +5702,7 @@ static bool build_running(furnace_hmi_operator_screens_t *explorer)
         ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HEATING)
         : stage_kind == FURNACE_HMI_STAGE_KIND_HOLD ? ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HOLD)
                                                     : explorer->state->stage_name;
+    if (running_hold(explorer->state)) { stage_label = ui_string(hold_title(explorer->state)); }
     char phase_text[96];
     snprintf(phase_text, sizeof(phase_text), ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_IDENTITY_FORMAT),
         (unsigned)explorer->state->stage_index + 1U, (unsigned)explorer->state->stage_count, stage_label);
@@ -15040,6 +15133,8 @@ static bool update_observation(furnace_hmi_operator_screens_t *explorer, const f
     const bool structure_changed = state->availability != explorer->observation.availability ||
         state->mode != explorer->observation.mode || state->run_state != explorer->observation.run_state ||
         state->stage_index != explorer->observation.stage_index || new_run ||
+        state->stage_kind != explorer->observation.stage_kind || state->run_phase != explorer->observation.run_phase ||
+        hold_title(state) != hold_title(&explorer->observation) ||
         state->fault_total != explorer->observation.fault_total || state->faults_known != explorer->observation.faults_known;
     /* WI-H13-c2 review F2: Health's Sensors follows the status, not only each health report. */
     const bool health_inputs_changed = explorer->page == FURNACE_HMI_OPERATOR_PAGE_DEVICE &&

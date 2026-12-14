@@ -108,6 +108,8 @@ async function workflows({evaluate, waitFor, exceptions}) {
   await evaluate('advanceDemo(90)'); // the demo furnace reaches its 120 C Hold
   await tap('UI_LAB_STOP_PREVIEW');
   await waitFor("wf.offered(t('UI_LAB_START_AGAIN'))");
+  // Script the first Hold's exact target, independently of demo playback speed.
+  await evaluate('demoRun.coolingTemperature=programCatalogue[1].stages[0].target');
   await tap('UI_LAB_START_AGAIN');
   await waitFor('proposalShown()');
   // The demo's hot start: Start again on its hot, cooling furnace (it has no hot furnace at rest).
@@ -117,6 +119,24 @@ async function workflows({evaluate, waitFor, exceptions}) {
          'the hot start does not show the skipped stage');
   await tap('UI_LAB_START_CONFIRM');
   await waitFor("mainPage==='running'&&!!demoRun&&!demoRun.stopped&&!controller.pending");
+  // TEST-012, REQ-FUN-024. Script controller reports after hot start into Hold.
+  assert.strictEqual(await evaluate("demoRun.program.stages[runStage()].kind"),'Hold');
+  for (const [phase,condition,credit,title,detail] of [
+    [1,3,0,'Approaching Hold','Below band'],[1,1,0,'Waiting for stability','No sample'],
+    [2,2,0,'Qualifying','00:00:08'],[3,2,121,'Treating','00:03:59'],
+    [3,4,121,'Out of tolerance','Above band'],[4,3,121,'Interrupted','Below band'],
+    [4,8,121,'Paused','Suspended'],[2,2,121,'Requalifying','00:00:08'],
+    [3,2,121,'Treating','00:03:59'],[5,2,121,'Hold complete','In band']]) {
+    const report={phase,condition,credit,elapsed:401,qualification:8,remaining:239};
+    await evaluate(`demoRun.hold={...${JSON.stringify(report)},index:runStage()};render()`);
+    const line=await evaluate("document.querySelector('.run-readings').textContent");
+    assert((await evaluate("document.querySelector('.run-title').textContent")).includes(title),title);
+    assert(line.includes('00:06:41')&&line.includes(credit?'00:02:01':'00:00:00')&&line.includes(detail),line);
+    assert.strictEqual(line.includes('00:03:59'),title==='Treating');
+  }
+  await evaluate('delete demoRun.hold;render()');
+  assert(await evaluate("document.querySelector('.run-title').textContent.includes(t('UI_LAB_HOLD_UNKNOWN'))"));
+  assert(!(await evaluate("document.querySelector('.run-readings').textContent.includes(t('UI_LAB_HOLD_LEFT'))")));
   // W5: the library cannot be reached while the run executes.
   await evaluate("wf.rail('DASHBOARD_PROGRAMS',true)"); // not offered, or offered and refused
   assert.strictEqual(await page(), 'running', 'Programs is reachable during a run');

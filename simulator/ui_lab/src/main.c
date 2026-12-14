@@ -729,6 +729,22 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
             if (capture_frame(display, context, directory, "running-time-both")) { return 6; }
             const furnace_hmi_dashboard_state_t original = context->explorer.observation;
             furnace_hmi_dashboard_state_t updated = original;
+            /* TEST-012, SIMULATION ONLY. Check both the long condition and the countdown. */
+            updated.stage_kind = FURNACE_HMI_STAGE_KIND_HOLD;
+            updated.hold = (furnace_hmi_hold_progress_t){.present = true, .phase = 4U, .condition = 3U,
+                .elapsed_s = 401U, .credited_s = 121U, .remaining_s = 239U};
+            if (!furnace_hmi_operator_screens_update(&context->explorer, &updated) ||
+                !reading_is(context, 0U, "Stage", "00:06:41") ||
+                !reading_is(context, 1U, "Credited", "00:02:01") ||
+                !reading_is(context, 2U, "Condition", "Below band") ||
+                capture_frame(display, context, directory, "hold-interrupted")) { return 6; }
+            updated.current_temperature_c.value = updated.target_temperature_c.value;
+            updated.hold.phase = 3U;
+            updated.hold.condition = 2U;
+            if (!furnace_hmi_operator_screens_update(&context->explorer, &updated) ||
+                !reading_is(context, 2U, "Hold left", "00:03:59") ||
+                capture_frame(display, context, directory, "hold-active")) { return 6; }
+            updated = original;
             updated.elapsed_seconds.value += 60;
             updated.remaining_seconds.value -= 60;
             updated.current_temperature_c.value = 777;

@@ -195,6 +195,59 @@ int furnace_hmi_operator_lifecycle_check(lv_display_t *display, const char **fai
     (void)memset(&content, 0, sizeof(content));
     reported_limits();
 
+    /* Verifies: REQ-FUN-024, TEST-012. Start directly in Hold. Keep the same stage
+     * throughout so live transitions cannot depend on navigation or a stage change. */
+    controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_RUNNING, false);
+    state.stage_kind = FURNACE_HMI_STAGE_KIND_HOLD;
+    if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
+        return failed(failure, "Hold screen creation failed.", 1200);
+    }
+    static const struct {
+        uint8_t phase, condition;
+        uint32_t credit;
+        const char *title, *label, *value;
+    } cases[] = {
+        {1, 3, 0, "Approaching Hold", "Condition", "Below band"},
+        {1, 1, 0, "Waiting for stability", "Condition", "No sample"},
+        {2, 2, 0, "Qualifying", "Stable", "00:00:08"},
+        {3, 2, 121, "Treating", "Hold left", "00:03:59"},
+        {3, 4, 121, "Out of tolerance", "Condition", "Above band"},
+        {4, 3, 121, "Interrupted", "Condition", "Below band"},
+        {4, 8, 121, "Paused", "Condition", "Suspended"},
+        {2, 2, 121, "Requalifying", "Stable", "00:00:08"},
+        {3, 2, 121, "Treating", "Hold left", "00:03:59"},
+        {3, 6, 121, "Interrupted", "Condition", "Stale"},
+        {5, 2, 121, "Hold complete", "Condition", "In band"},
+        {99, 2, 121, "Hold unavailable", "Condition", "In band"},
+        {3, 2, 121, "Treating", "Hold left", "00:03:59"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        state.run_state = cases[i].condition == 8U ? FURNACE_HMI_RUN_STATE_PAUSED : FURNACE_HMI_RUN_STATE_RUNNING;
+        state.hold = (furnace_hmi_hold_progress_t){.present = true, .phase = cases[i].phase,
+            .condition = cases[i].condition, .elapsed_s = 401U, .qualification_s = 8U,
+            .credited_s = cases[i].credit, .remaining_s = 239U};
+        char title[80];
+        (void)snprintf(title, sizeof(title), "1 / 2 - %s", cases[i].title);
+        if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+            !furnace_hmi_probe_label_with_text(screens.root, title) ||
+            !furnace_hmi_probe_label_with_text(screens.root, "00:06:41") ||
+            !furnace_hmi_probe_label_with_text(screens.root, cases[i].credit ? "00:02:01" : "00:00:00") ||
+            !furnace_hmi_probe_label_with_text(screens.root, cases[i].label) ||
+            !furnace_hmi_probe_label_with_text(screens.root, cases[i].value) ||
+            (strcmp(cases[i].label, "Hold left") != 0 && furnace_hmi_probe_label_with_text(screens.root, "00:03:59"))) {
+            furnace_hmi_operator_screens_destroy(&screens);
+            return failed(failure, "Incorrect live Hold phase or clocks.", 1201 + (int)i);
+        }
+    }
+    state.hold.present = false;
+    if (!furnace_hmi_operator_screens_update(&screens, &state) ||
+        furnace_hmi_probe_label_with_text(screens.root, "00:03:59") ||
+        !furnace_hmi_probe_label_with_text(screens.root, "1 / 2 - Hold unavailable")) {
+        furnace_hmi_operator_screens_destroy(&screens);
+        return failed(failure, "A missing report retained the last Hold countdown.", 1219);
+    }
+    furnace_hmi_operator_screens_destroy(&screens);
+
     /* A faulted run the controller holds: Running, and nothing leaves it. */
     controller_status(FURNACE_HMI_MACHINE_MODE_PROGRAM, FURNACE_HMI_RUN_STATE_FAULT, false);
     if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {
