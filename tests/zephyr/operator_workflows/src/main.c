@@ -354,10 +354,8 @@ static bool manual_cooling_shown(void)
            furnace_hmi_probe_enabled(manual(SCREENS.manual_exit_button));
 }
 
-/* Stop on Manual; the session cools; Exit leaves it. */
-static void manual_stop_and_exit(void)
+static void manual_exit_after_stop(void)
 {
-    tap(manual(SCREENS.manual_stop_button), "Manual Stop");
     zassert_true(wait_for(manual_cooling_shown, WAIT_MS), "the stopped session is not shown ending");
     tap(manual(SCREENS.manual_exit_button), "Exit");
     zassert_equal(SCREENS.page, FURNACE_HMI_OPERATOR_PAGE_HOME,
@@ -365,6 +363,12 @@ static void manual_stop_and_exit(void)
                   "navigation %d",
                   (int)SCREENS.page, SCREENS.modal != NULL, OBS.run_id, OBS.run_state, OBS.cooling,
                   OBS.navigation_permitted);
+}
+
+static void manual_stop_and_exit(void)
+{
+    tap(manual(SCREENS.manual_stop_button), "Manual Stop");
+    manual_exit_after_stop();
 }
 
 /* The page's button whose text starts as the format does, before its number. */
@@ -850,6 +854,62 @@ static bool manual_paused(void)
     return OBS.run_state == RUN_PAUSED && OBS.run_id == expected_run && SCREENS.manual_paused;
 }
 
+static bool history_in_progress(void)
+{
+    return host.history.reading;
+}
+
+static bool stop_answered(void)
+{
+    return OBS.stop.submission == SCREENS.stop_submission &&
+           OBS.stop.state == FURNACE_HMI_COMMAND_ACCEPTED;
+}
+
+static bool history_complete(void)
+{
+    return !host.history.reading && host.history.state == FURNACE_HMI_HISTORY_READ;
+}
+
+/* Verifies: REQ-NFR-001, REQ-NFR-002, REQ-NFR-003, PROTO-006, TEST-006. SIMULATION ONLY.
+ * Inject background demand at the link mailbox without navigating away
+ * from Manual. Sample on GUI passes. WAIT_MS is a harness timeout only. */
+static void stop_with_history(void)
+{
+    furnace_hmi_controller_link_read_history(NULL);
+    zassert_true(wait_for(history_in_progress, WAIT_MS), "no concurrent history read");
+    const uint32_t previous = OBS.stop.submission;
+    const int64_t start = k_uptime_get();
+    tap(manual(SCREENS.manual_stop_button), "Manual Stop during history");
+    const int64_t local = k_uptime_get() - start;
+    zassert_true(SCREENS.stop_submission != 0U && SCREENS.stop_submission != previous &&
+                 SCREENS.stop_awaiting && !furnace_hmi_probe_enabled(manual(SCREENS.manual_stop_button)),
+                 "no fresh Stop submission and disabled control on first GUI pass");
+    /* Sample both independently. STATUS and the command reply can arrive in either order. */
+    int64_t accepted = -1;
+    int64_t cooling = -1;
+    bool reading = false;
+    while (accepted < 0 || cooling < 0) {
+        const int64_t elapsed = k_uptime_get() - start;
+        zassert_true(elapsed < WAIT_MS, "missing Stop acceptance or cooling");
+        if (accepted < 0 && stop_answered()) {
+            accepted = elapsed;
+            reading = host.history.reading;
+        }
+        if (cooling < 0 && manual_cooling_shown()) {
+            cooling = elapsed;
+        }
+        if (accepted < 0 || cooling < 0) {
+            pump();
+        }
+    }
+    printk("workflow: Stop during history: first GUI pass %lld ms, accepted %lld ms, "
+           "history reading at acceptance %d, cooling shown %lld ms\n",
+           (long long)local, (long long)accepted, reading, (long long)cooling);
+    zassert_true(wait_for(history_complete, WAIT_MS) && host.history.count > 0U,
+                 "history did not finish with entries");
+    manual_exit_after_stop();
+}
+
 ZTEST(operator_workflows, test_3_manual)
 {
     manual_start();
@@ -868,7 +928,7 @@ ZTEST(operator_workflows, test_3_manual)
     zassert_true(wait_for(manual_paused, WAIT_MS), "not paused: state %u", OBS.run_state);
     tap(manual(SCREENS.manual_pause_button), "Resume");
     zassert_true(wait_for(same_manual_running, WAIT_MS), "not resumed: state %u", OBS.run_state);
-    manual_stop_and_exit();
+    stop_with_history();
 }
 
 /* ---- W6 Quality decision and Continue ---- */

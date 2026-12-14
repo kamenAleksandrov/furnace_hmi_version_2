@@ -3400,6 +3400,32 @@ static void health_follows_the_link(void)
     end();
 }
 
+/* Verifies: REQ-NFR-002, REQ-NFR-003, PROTO-006, TEST-006. Hold a real page request unanswered.
+ * Neither Stop transmission nor its result may depend on releasing the page. */
+static void stop_during_history(void)
+{
+    begin_commands("Stop during an outstanding history page");
+    script_log(1U, 0U, 100U, 0U, 1000U);
+    EXPECT(furnace_hmi_controller_client_read_history(&fx.client), "read requested");
+    advance(10U);
+    EXPECT(fx.history_sent == 1U, "extent requested");
+    fx.history_served = fx.history_sent;
+    answer_history();
+    EXPECT(history()->reading && fx.history_sent == 2U && fx.last_history.max_entries > 1U,
+           "multi-entry page outstanding");
+    const size_t mark = fx.sent_count;
+    EXPECT(submit(FURNACE_HMI_COMMAND_STOP, 7U) == FURNACE_HMI_COMMAND_LOCAL_NONE, "Stop submitted");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_RUN_STOP) == 1U &&
+               obs()->stop.state == FURNACE_HMI_COMMAND_PENDING, "Stop sent before page reply");
+    send_run_result(true, last_request_id(), RUN_COMMAND_STOP, 0U, 77U);
+    EXPECT(obs()->stop.state == FURNACE_HMI_COMMAND_ACCEPTED && obs()->stop.submission == 7U &&
+               history()->reading && fx.history_sent == 2U, "Stop answered with page still held");
+    serve_history();
+    EXPECT(!history()->reading && history()->state == FURNACE_HMI_HISTORY_READ &&
+               history()->count > 0U && obs()->stop.state == FURNACE_HMI_COMMAND_ACCEPTED,
+           "history completes without overwriting Stop");
+}
+
 static void history_read_newest(void)
 {
     const furnace_hmi_controller_history_t *h = history();
@@ -4755,6 +4781,7 @@ int controller_client_tests_run(void)
     history_read_refused();
     health_reported();
     health_follows_the_link();
+    stop_during_history();
     history_read_newest();
     history_busy_and_lost_pages();
     history_read_failed_keeps_what_came();
