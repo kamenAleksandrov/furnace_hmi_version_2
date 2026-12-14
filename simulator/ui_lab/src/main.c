@@ -723,7 +723,13 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
         }
         if (page == FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
             if (!reading_is(context, 0U, "Elapsed", NULL) || !reading_is(context, 1U, "Remaining", NULL) ||
-                !reading_is(context, 4U, "Est. power kW", NULL)) {
+                /* Verifies: REQ-FUN-014, REQ-NFR-007. SIMULATION ONLY. */
+                !reading_is(context, 2U, "Current \xC2\xB0" "C", NULL) ||
+                !reading_is(context, 3U, "Target \xC2\xB0" "C", NULL) ||
+                !reading_is(context, 4U, "Est. power kW", "3.40") ||
+                context->explorer.observation.estimated_power_kw_x100.provenance !=
+                    FURNACE_HMI_VALUE_PROVENANCE_ESTIMATED ||
+                find_label(context->explorer.content, "Estimate") != NULL) {
                 fprintf(stderr, "Running reading line is incomplete\n"); return 3;
             }
             if (capture_frame(display, context, directory, "running-time-both")) { return 6; }
@@ -861,6 +867,14 @@ static int run_capture(lv_display_t *display, ui_lab_context_t *context, const c
     lv_obj_t *manual_running_stop = find_button(
         context->explorer.content, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STOP_PREVIEW));
     lv_obj_t *manual_readings = context->explorer.manual_readings;
+    /* Verifies: REQ-FUN-014, REQ-NFR-007. Demand and estimated power are distinct. */
+    if (!find_label(manual_readings, "Current \xC2\xB0" "C") ||
+        !find_label(manual_readings, "Setpoint \xC2\xB0" "C") ||
+        !find_label(manual_readings, "Heater demand") ||
+        !find_label(manual_readings, "Est. power kW") || find_label(manual_readings, "Estimate")) {
+        fprintf(stderr, "Manual Celsius or estimated power label mismatch\n");
+        return 3;
+    }
     lv_obj_t *manual_graph = context->explorer.trajectory;
     lv_obj_t *manual_control_stack = manual_stepper == NULL ? NULL : lv_obj_get_parent(manual_stepper);
     lv_obj_t *manual_controls = manual_control_stack == NULL ? NULL : lv_obj_get_parent(manual_control_stack);
