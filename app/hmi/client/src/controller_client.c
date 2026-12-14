@@ -1375,6 +1375,15 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
     o->stage_index = s->run_status.stage_index;
     o->stage_count = s->run_status.stage_count;
     o->stage_kind = s->run_status.stage_kind;
+    o->hold = (furnace_hmi_hold_progress_t){0};
+    if (s->hold_progress_present) {
+        const struct furnace_wire_hold_progress *h = &s->hold_progress;
+        o->hold = (furnace_hmi_hold_progress_t){
+            .present = true, .phase = h->hold_phase, .condition = h->hold_condition,
+            .elapsed_s = h->stage_elapsed_s, .qualification_s = h->qualification_elapsed_s,
+            .credited_s = h->treatment_credited_s, .remaining_s = h->treatment_remaining_s,
+            .interruptions = h->interruption_count};
+    }
     (void)memset(o->program_name, 0, sizeof(o->program_name));
     (void)memcpy(o->program_name, s->run_status.program_name,
                  sizeof(o->program_name) - 1U < sizeof(s->run_status.program_name)

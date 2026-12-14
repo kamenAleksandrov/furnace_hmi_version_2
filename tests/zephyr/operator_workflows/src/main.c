@@ -706,6 +706,50 @@ static bool run_started(void)
     return OBS.run_id != 0U && OBS.session_kind == SESSION_PROGRAM && OBS.execution_active;
 }
 
+/* Verifies: REQ-FUN-024, TEST-012. SIMULATION ONLY. The simulated plant starts
+ * at 20 C. A reading at the first target enters Hold instead of the next ramp. */
+static bool at_hold_target(void)
+{
+    return connected_and_qualified() && OBS.temperature_decicelsius == 1000;
+}
+
+static bool hold_visible(void)
+{
+    return OBS.hold.present && SCREENS.page == FURNACE_HMI_OPERATOR_PAGE_RUNNING &&
+           page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_CREDIT));
+}
+
+ZTEST(operator_workflows, test_1b_hot_start_into_hold)
+{
+    scenario("offset 800");
+    zassert_true(wait_for(at_hold_target, WAIT_MS), "reading %d", OBS.temperature_decicelsius);
+    open_program(post_cure);
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_START_PROGRAM), "Start");
+    if (SCREENS.modal != NULL && !SCREENS.proposal_open) {
+        tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_PROGRAM), "confirm Start");
+    }
+    zassert_true(wait_for(proposal_shown, WAIT_MS), "no proposal");
+    zassert_equal(OBS.start_proposal.proposed_stage, 1U, "expected the first Hold");
+    tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM), "Confirm");
+    zassert_true(wait_for(hold_visible, WAIT_MS), "no live Hold progress");
+    zassert_equal(OBS.hold.credited_s, 0U, "credit at entry");
+    zassert_false(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT)), "countdown at entry");
+    printk("workflow: Hold phase %u condition %u credited %u remaining %u\n",
+           OBS.hold.phase, OBS.hold.condition, OBS.hold.credited_s, OBS.hold.remaining_s);
+    expected_run = OBS.run_id;
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_PREVIEW), "Pause");
+    zassert_true(wait_for(program_paused, WAIT_MS), "Hold did not pause");
+    zassert_true(OBS.hold.present && OBS.hold.condition == 8U, "no suspended Hold");
+    zassert_true(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_SUSPENDED)), "suspension missing");
+    zassert_false(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT)), "countdown during Pause");
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RESUME_PREVIEW), "Resume");
+    zassert_true(wait_for(program_resumed, WAIT_MS), "Hold did not resume");
+    zassert_false(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_HOLD_LEFT)), "countdown before qualification");
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_STOP_PREVIEW), "Stop");
+    zassert_true(wait_for(stopped_and_cooling, WAIT_MS), "not cooling");
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RETURN_HOME), "Return Home");
+}
+
 ZTEST(operator_workflows, test_2_hot_start_pause_resume_stop)
 {
     char skipped[48];

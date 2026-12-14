@@ -169,6 +169,19 @@ static void running_program(void)
                s.elapsed_seconds.validity == FURNACE_HMI_VALUE_VALIDITY_CURRENT,
            "elapsed");
     EXPECT(!s.run_stopped, "not stopped");
+    /* Verifies: REQ-FUN-024, TEST-012. */
+    o.hold = (furnace_hmi_hold_progress_t){.present = true, .phase = 3U, .condition = 2U,
+        .elapsed_s = 221U, .credited_s = 110U, .remaining_s = 47U};
+    map();
+    EXPECT(s.hold.present && s.hold.elapsed_s == 221U && s.hold.credited_s == 110U &&
+               s.hold.remaining_s == 47U && s.elapsed_seconds.value == 3600, "Hold and run clocks");
+    o.stage_kind = STAGE_HEATING;
+    map();
+    EXPECT(!s.hold.present, "no Hold on Heating");
+    o.stage_kind = STAGE_HOLD;
+    o.availability = FURNACE_HMI_STATE_AVAILABILITY_STALE;
+    map();
+    EXPECT(!s.hold.present, "no current Hold on link loss");
 }
 
 static void stopped_cooling(void)

@@ -1,5 +1,57 @@
 # Project status
 
+## 2026-12-14 · WI-H03 live program Hold, REQ-FUN-024 and TEST-012
+
+HMI `feat/h03-live-hold` on #48. Tested source `4592fbd7261f61570c53495e20f43e5f7e8997fc`.
+The wire already includes Hold progress. The client now carries it from each
+STATUS through the dashboard to Running. Absence clears the old sample.
+The five readings during a program Hold show stage time, credited time,
+the phase-specific detail and the two temperatures. The detail is elapsed
+qualification, remaining treatment or the controller condition. The title
+keeps the stage number and identifies approach, waiting, qualification,
+treatment, interruption, requalification or completion. Times use HH:MM:SS.
+
+The controller owns treatment credit. The display never extrapolates it.
+Below or above band during treatment or qualification suppresses the timer
+immediately, even before a confirmed interruption (PROF-17). Pause keeps
+credit visible. Only a current in-band Treating report during a running
+program shows Hold left. No report means Hold unavailable. The web demo
+and native lab use scripted reports for these checks. Ordinary playback
+without a report does not invent these times.
+
+**Host verification, SIMULATION ONLY**
+
+- Red before implementation. Missing observation fields, native check 1201
+  and browser approach assertion. Linux host CTest 14/14 applicable.
+  `tests/zephyr/operator` on native_sim passed 21/21.
+- Windows MSVC UI lab Debug and its 800x640 and 1024x600 presets passed
+  18/18 each, including smoke and visual geometry. Checked captures at
+  800x480, 800x640 and 1024x600. Used the main checkout's existing LVGL
+  and SDL2 dependencies. `tools/build_strings.py --check`,
+  `tools/build_theme.py --check` and `tools/check_theme_language.py` passed.
+- `node tools/hmi_web_demo_p1_smoke.cjs` and
+  `node tools/hmi_web_demo_workflows.cjs` passed. Checked reading width
+  and control visibility in Chrome at the three review sizes.
+- Firmware main `239ee46` from the paired baseline, LVGL `85aa60d`.
+  `west build -b native_sim` and `tools/controller_workflow_check.py`
+  passed client 14/14 and operator 10/10. No skips. Binary hashes and logs
+  under WSL `~/work/furnace/verify-out/hold-h03/`. The paired case covers
+  hot entry into Hold, Pause and Resume. At entry the controller reported
+  qualifying in band, 0 s credited and 1800 s remaining. Full treatment and interruption
+  transitions are scripted in component tests.
+
+**Review boundary** (firmware fault-management §8)
+
+| Category | Scope |
+|---|---|
+| Curing quality | Display only. Out-of-band credit and requalification follow the controller. Hold complete does not certify curing. |
+| Equipment and protective faults | Faults and decisions retain priority. No change to sensor classification, heating authority, acknowledgement, Stop or recovery. |
+| Operational inhibits | No change to Start or interlocks. A missing group cannot leave a live countdown. |
+
+Qualified engineering review, production sensing and target integration
+remain open. Next are live ramp readings (TEST-013) and runtime limits (TEST-016), followed
+by degraded operation. No new threshold, timing policy or protocol decision.
+
 ## 2026-12-14 · WI-H07 Start and reconnect (TEST-011, partial)
 
 Branch `test/h07-start-safeguards` on #47. Code `9fa48af85a3c9849a5ca05424420ca4b83c74554`.
