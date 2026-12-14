@@ -116,6 +116,35 @@ typedef struct {
     uint32_t interruptions;
 } furnace_hmi_hold_progress_t;
 
+/** STATUS ramp_progress. Durations in seconds, signed deviation in tenths of a degree. */
+typedef struct {
+    bool present;
+    uint8_t phase;
+    int32_t deviation;
+    uint32_t elapsed_s;
+    uint32_t nominal_s;
+    uint32_t delay_s;
+    uint32_t holdback_s;
+    uint32_t target_wait_s;
+} furnace_hmi_ramp_progress_t;
+
+/** Program STATUS only. Controller clocks are independent, including across Pause. */
+typedef struct {
+    bool present;
+    uint32_t elapsed_s;
+    uint32_t nominal_s;
+    uint32_t accepted_s;
+    uint32_t running_s;
+    uint32_t limit_s;
+    bool overrun;
+    bool limit_stop;
+    bool chamber;
+    bool process_valid;
+    bool setpoint_valid;
+    int32_t process;
+    int32_t setpoint;
+} furnace_hmi_program_timing_t;
+
 /**
  * Controller-reported result of evaluating a proposed run against its
  * maintenance/service policy. The HMI can explain this observation and can
@@ -309,6 +338,8 @@ typedef struct {
     char stage_name[FURNACE_HMI_STAGE_NAME_CAPACITY];
     furnace_hmi_stage_kind_t stage_kind;
     furnace_hmi_hold_progress_t hold;
+    furnace_hmi_ramp_progress_t ramp;
+    furnace_hmi_program_timing_t timing;
 
     furnace_hmi_i32_value_t current_temperature_c;
     furnace_hmi_i32_value_t target_temperature_c;

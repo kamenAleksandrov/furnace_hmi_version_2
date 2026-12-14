@@ -1390,6 +1390,28 @@ static void copy_status(furnace_hmi_controller_observation_t *o, const struct fu
                      ? sizeof(o->program_name) - 1U
                      : sizeof(s->run_status.program_name));
     o->run_elapsed_s = s->run_status.run_elapsed_s;
+    /* Wire 0.18 run_status: review flag OVERRUN, termination RUNTIME_LIMIT,
+     * outcome STOPPED_AT_RUNTIME_LIMIT, process role CHAMBER_AIR. */
+    const struct furnace_wire_run_status *run = &s->run_status;
+    o->timing = (furnace_hmi_program_timing_t){
+        .present = run->session_kind == 1U, .elapsed_s = run->run_elapsed_s,
+        .nominal_s = run->run_nominal_s, .accepted_s = run->accepted_s,
+        .running_s = run->running_s, .limit_s = run->runtime_limit_s,
+        .overrun = (run->review_flags & (1U << 14)) != 0U,
+        .limit_stop = run->termination == 3U || run->outcome == 7U,
+        .chamber = run->process_role == 1U,
+        .process_valid = run->process_temperature.validity == FURNACE_HMI_CONTROLLER_MEASURED_VALID,
+        .process = run->process_temperature.value, .setpoint_valid = run->setpoint_valid,
+        .setpoint = run->setpoint};
+    o->ramp = (furnace_hmi_ramp_progress_t){0};
+    if (s->ramp_progress_present) {
+        const struct furnace_wire_ramp_progress *r = &s->ramp_progress;
+        o->ramp = (furnace_hmi_ramp_progress_t){
+            .present = true, .phase = r->ramp_phase, .deviation = r->tracking_deviation,
+            .elapsed_s = r->stage_elapsed_s, .nominal_s = r->ramp_nominal_s,
+            .delay_s = r->ramp_delay_s, .holdback_s = r->holdback_s,
+            .target_wait_s = r->target_wait_s};
+    }
     o->cooling = s->run_status.cooling;
     o->cooling_s = s->run_status.cooling_s;
     o->manual_target_decicelsius = s->run_status.manual_target;

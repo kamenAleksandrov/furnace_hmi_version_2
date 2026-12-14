@@ -105,11 +105,25 @@ async function workflows({evaluate, waitFor, exceptions}) {
   await tap('UI_LAB_START_PROGRAM');
   await tap('UI_LAB_START_PROGRAM');
   await waitFor("mainPage==='running'&&!!demoRun&&!controller.pending");
+  // TEST-013 and TEST-016. Scripted STATUS, independent of playback and wall time.
+  await evaluate("demoRun.timing={elapsed:4332,nominal:3600,accepted:3900,running:4012,limit:5400,overrun:true,chamber:true,process:1055,setpoint:1038};demoRun.ramp={index:runStage(),phase:1,deviation:-17,elapsed:601,nominal:480,delay:121,holdback:19,wait:7};render()");
+  for(const [phase,title] of [[1,'Ramping'],[2,'Holdback 00:00:19 · Deviation -1.7 °C'],[3,'Waiting at target 00:00:07'],[4,'Target reached'],[99,'Ramp unavailable']]){
+    await evaluate(`demoRun.ramp.phase=${phase};render()`);
+    assert((await evaluate("document.querySelector('.run-title').textContent")).includes(title),title);
+    const line=await evaluate("document.querySelector('.run-readings').textContent+document.querySelector('.program-clocks').textContent");
+    for(const value of ['01:12:12','01:00:00','01:05:00','01:06:52','01:30:00','00:10:01','00:08:00','00:02:01','105.5','103.8','Overrun'])assert(line.includes(value),value);
+  }
+  await evaluate("demoRun.ramp.phase=1;demoRun.paused=true;demoRun.timing.overrun=false;render()");
+  assert(!(await evaluate("document.querySelector('.run-title').textContent.includes(t('UI_LAB_RAMPING'))")));
+  assert(await evaluate("document.querySelector('.program-clocks').textContent.includes('01:06:52')&&!document.querySelector('.program-clocks .warning')"));
+  await evaluate("demoRun.paused=false;demoRun.timing.limitStop=true;demoRun.phase='cooling';demoRun.stopped=true;render()");
+  assert(await evaluate("wf.shows(t('UI_LAB_RUN_OUTCOME_RUNTIME_LIMIT'))&&!wf.offered(t('UI_LAB_START_AGAIN'))"));
+  await evaluate("demoRun.stopped=false;demoRun.phase='curing';delete demoRun.ramp;delete demoRun.timing;render()");
   await evaluate('advanceDemo(90)'); // the demo furnace reaches its 120 C Hold
   await tap('UI_LAB_STOP_PREVIEW');
   await waitFor("wf.offered(t('UI_LAB_START_AGAIN'))");
   // Script the first Hold's exact target, independently of demo playback speed.
-  await evaluate('demoRun.coolingTemperature=programCatalogue[1].stages[0].target');
+  await evaluate('demoFrozen=true;demoRun.coolingTemperature=programCatalogue[1].stages[0].target');
   await tap('UI_LAB_START_AGAIN');
   await waitFor('proposalShown()');
   // The demo's hot start: Start again on its hot, cooling furnace (it has no hot furnace at rest).
@@ -134,7 +148,7 @@ async function workflows({evaluate, waitFor, exceptions}) {
     assert(line.includes('00:06:41')&&line.includes(credit?'00:02:01':'00:00:00')&&line.includes(detail),line);
     assert.strictEqual(line.includes('00:03:59'),title==='Treating');
   }
-  await evaluate('delete demoRun.hold;render()');
+  await evaluate('delete demoRun.hold;demoFrozen=false;render()');
   assert(await evaluate("document.querySelector('.run-title').textContent.includes(t('UI_LAB_HOLD_UNKNOWN'))"));
   assert(!(await evaluate("document.querySelector('.run-readings').textContent.includes(t('UI_LAB_HOLD_LEFT'))")));
   // W5: the library cannot be reached while the run executes.

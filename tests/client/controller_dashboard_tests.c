@@ -178,10 +178,22 @@ static void running_program(void)
     o.stage_kind = STAGE_HEATING;
     map();
     EXPECT(!s.hold.present, "no Hold on Heating");
+    /* Verifies: REQ-FUN-025, REQ-FUN-028, TEST-013, TEST-016. */
+    o.ramp = (furnace_hmi_ramp_progress_t){.present = true, .phase = 2U, .deviation = 73};
+    o.timing = (furnace_hmi_program_timing_t){.present = true, .running_s = 1700U, .limit_s = 7800U};
+    map();
+    EXPECT(s.ramp.present && s.ramp.deviation == 73 && s.timing.running_s == 1700U &&
+               s.timing.limit_s == 7800U, "ramp and program timing");
+    o.run_state = RUN_PAUSED;
+    map();
+    EXPECT(s.timing.running_s == 1700U, "Pause retains runtime used");
+    o.stage_kind = STAGE_HOLD;
+    map();
+    EXPECT(!s.ramp.present && s.timing.present, "Hold keeps program timing only");
     o.stage_kind = STAGE_HOLD;
     o.availability = FURNACE_HMI_STATE_AVAILABILITY_STALE;
     map();
-    EXPECT(!s.hold.present, "no current Hold on link loss");
+    EXPECT(!s.hold.present && !s.ramp.present && !s.timing.present, "no clocks on link loss");
 }
 
 static void stopped_cooling(void)

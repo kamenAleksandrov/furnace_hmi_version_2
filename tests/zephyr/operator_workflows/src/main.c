@@ -781,6 +781,23 @@ ZTEST(operator_workflows, test_2_hot_start_pause_resume_stop)
     expected_run = OBS.run_id;
     zassert_true(wait_for(program_running, WAIT_MS), "Running does not show the run");
     zassert_str_equal(OBS.program_name, post_cure);
+    /* Verifies: REQ-FUN-025, REQ-FUN-028, TEST-013, TEST-016. This hot start
+     * skips the first Hold and enters the second ramp. Compare actual widgets. */
+    zassert_true(OBS.ramp.present && OBS.timing.present && OBS.timing.chamber, "missing ramp data");
+    zassert_true(OBS.timing.accepted_s > 0U && OBS.timing.limit_s >= OBS.timing.accepted_s,
+                 "missing runtime basis or limit");
+    zassert_true(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_PROGRAM_CHAMBER)), "no chamber reading");
+    const uint32_t clocks[] = {OBS.timing.elapsed_s, OBS.timing.nominal_s, OBS.timing.accepted_s,
+                               OBS.timing.running_s, OBS.timing.limit_s};
+    for (size_t i = 0U; i < ARRAY_SIZE(clocks); ++i) {
+        char expected[24];
+        (void)snprintf(expected, sizeof(expected), "%02u:%02u:%02u", clocks[i] / 3600U,
+                       clocks[i] / 60U % 60U, clocks[i] % 60U);
+        zassert_not_null(SCREENS.program_clocks[i]);
+        zassert_str_equal(lv_label_get_text(SCREENS.program_clocks[i]), expected);
+    }
+    printk("workflow: ramp phase %u nominal %u accepted %u limit %u\n",
+           OBS.ramp.phase, OBS.timing.nominal_s, OBS.timing.accepted_s, OBS.timing.limit_s);
     zassert_true(OBS.stage_index >= proposed, "the run starts at stage %u, proposed %u",
                  OBS.stage_index, proposed);
 
@@ -799,6 +816,12 @@ ZTEST(operator_workflows, test_2_hot_start_pause_resume_stop)
     /* W3: Pause and Resume, each the controller's answer. */
     tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_PAUSE_PREVIEW), "Pause");
     zassert_true(wait_for(program_paused, WAIT_MS), "not paused: state %u", OBS.run_state);
+    const uint32_t used = OBS.timing.running_s;
+    const uint32_t elapsed = OBS.timing.elapsed_s;
+    pump_for(1500U);
+    zassert_true(OBS.timing.elapsed_s > elapsed && OBS.timing.running_s == used,
+                 "elapsed and runtime did not diverge during Pause");
+    zassert_false(page_shows(text(FURNACE_HMI_UI_STRING_UI_LAB_RAMPING)), "progress during Pause");
     tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RESUME_PREVIEW), "Resume");
     zassert_true(wait_for(program_resumed, WAIT_MS), "not resumed: state %u", OBS.run_state);
 
