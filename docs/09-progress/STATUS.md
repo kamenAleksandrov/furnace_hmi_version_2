@@ -1,5 +1,43 @@
 # Project status
 
+## 2026-12-14 · WI-H07 Manual Stop during history reads
+
+HMI `test/h07-stop-history` on #51. Tested source `8cca2bfba1e74776a3158112a2e83d1a0687552a`.
+TEST-006 partial, REQ-NFR-001 through 003 and PROTO-006. Test changes only.
+
+- `tests/client/controller_client_tests.c`, `stop_during_history`: withhold a
+  multi-entry page after the extent reply. Check one Stop on the wire and
+  its matching acceptance before releasing the page. History then finishes
+  with entries and the accepted Stop remains intact.
+- `tests/zephyr/operator_workflows/src/main.c`, `test_3_manual`: inject a
+  background read at the link mailbox during Manual, wait for the GUI to
+  observe reading and tap the enabled Stop. Check a fresh submission and
+  disabled button on the first pass. Sample matching acceptance and the
+  cooling view independently. Check history finishes with entries.
+
+**SIMULATION ONLY** · Milliseconds from the simulated tap, measured with
+Zephyr uptime at 100 ticks/s. The first pass includes the harness sleep.
+These are observation times, not display scanout or heater cutoff times.
+
+| Run | First GUI pass | Stop accepted | Reading at acceptance | Cooling shown |
+|---|---:|---:|---|---:|
+| 1 | 20 | 60 | Yes | 160 |
+| 2 | 20 | 60 | Yes | 180 |
+| 3 | 20 | 60 | Yes | 180 |
+
+`west build -b native_sim` and `tools/controller_workflow_check.py`,
+firmware `239ee46`, LVGL `85aa60d`. Client 14/14 once and operator 10/10
+each run, zero skips. WSL `verify-out/stop-h07/` contains logs and
+`binaries.sha256`. Linux CTest passed 14 portable cases. The two
+Windows workflow suites failed their platform checks on Linux and
+passed under MSVC Core Debug (16/16 total).
+
+No Stop timing threshold added. The approximate 500 ms ordinary-operation
+goal does not set a Stop deadline. Other loads, fault and state delivery
+under contention, physical latency and engineering review remain open.
+No change to the controller, fault response, heating or operator UI.
+Next is WI-H11 wording and coverage reconciliation.
+
 ## 2026-12-14 · WI-H03 sensor warnings and degraded operation
 
 HMI `feat/h03-sensor-status` on #50, tested code `51bc8e990e6bcdfea19be27d5f1ac36fb7734716`.

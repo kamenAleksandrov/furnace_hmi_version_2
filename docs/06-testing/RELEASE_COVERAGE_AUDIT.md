@@ -25,7 +25,7 @@ The workflows are well covered: 8 of 8 operator workflows and 13 of 14 client wo
 3. **Degraded mode (REQ-FUN-022, CTRL-SENSOR-FAULT).** *2026-12-14 follow-up on WI-H03, HMI 51bc8e9.* Both presentations show scripted Degraded status. The paired controller emits Normal only. See TRACEABILITY and STATUS for limits. **Original audit finding.** `operating_mode` is decoded by the client and not presented.
 4. **Start safeguards (REQ-FUN-018, REQ-FUN-021).** No test shows that no Start is sent after a reconnect or restart, or that Confirm is disabled on stale telemetry.
 5. **Celsius, power wording (REQ-FUN-014, REQ-NFR-007).** Only described; a check of the unit and of the removed power caption is cheap.
-6. **Latency and priority (REQ-NFR-001, REQ-NFR-003, PROTO-006).** No test. The furnace side measures the priority Stop (R2/R3 review); the HMI side has no latency test.
+6. **Latency and priority (REQ-NFR-001, REQ-NFR-003, PROTO-006).** *2026-12-14 follow-up on WI-H07, HMI 8cca2bf.* TEST-006 now covers Manual Stop during history reads in simulation. See STATUS for timing and remaining gaps. **Original audit finding.** No test. The furnace side measures the priority Stop (R2/R3 review); the HMI side has no latency test.
 7. **Recurring quality faults (WI-F03, SD-04).** The operator workflow is being added on WI-H07 (`test_9_quality_recurrence_under_cover`); the web demo simulates no cover budget (recorded as a parity gap, as W8).
 
 ## Gaps that need a decision
