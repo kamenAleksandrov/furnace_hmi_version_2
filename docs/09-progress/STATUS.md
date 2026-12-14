@@ -1,5 +1,29 @@
 # Project status
 
+## 2026-12-14 · WI-H11 Celsius, power and release evidence
+
+`test/h11-coverage` on HMI #52. Tested source
+`91aac0379ed7e26be67bf0f5c0ea2cf299484a67`. Tests and records only.
+REQ-FUN-014 and REQ-NFR-007. The Running and Manual strips show Celsius
+and label kW as an estimate. Manual distinguishes demand from power.
+The simulator supplies the 3.40 kW fixture. The controller dashboard
+mapping leaves power unavailable when STATUS provides no such reading.
+
+- Changed `simulator/ui_lab/src/main.c`, `tools/hmi_web_demo_p1_smoke.cjs`
+  and `tests/client/controller_dashboard_tests.c`. MSVC Debug UI lab CTest
+  18/18 at each of 800x480, 800x640 and 1024x600. Inspected 800x480
+  `running-time-both` and `manual-running` captures. Browser smoke including
+  Cyrillic, `tools/build_strings.py --check` and `tools/check_theme_language.py`
+  passed. SIMULATION ONLY. No target, translation or metering claim.
+- Updated `docs/02-protocol/PROTOCOL_REQUIREMENTS.md`,
+  `docs/06-testing/{TRACEABILITY,RELEASE_COVERAGE_AUDIT}.md` and this file.
+  HMI main `ed8a7be` and firmware main `239ee46` matched the paired record.
+  Used existing paired results. No repeat pairing for test-only changes.
+  The original 137-row score remains historical. Current inventory mapping,
+  exclusions, scope decisions and independent release review stay open.
+
+Next is WI-I06, host UART counter coverage against API-10.
+
 ## 2026-12-14 · WI-H07 Manual Stop during history reads
 
 HMI `test/h07-stop-history` on #51. Tested source `8cca2bfba1e74776a3158112a2e83d1a0687552a`.

@@ -1,6 +1,6 @@
 # Protocol requirements
 
-The normative constraints are `PROTO-001` through `PROTO-011` in the
+The normative constraints are `PROTO-001` through `PROTO-012` in the
 [requirements register](../00-project/REQUIREMENTS.md#protocol-requirements).
 Since 2026-11-10 the wire format is the controller's 0.x draft series
 ([ADR-0007](../07-decisions/0007-serialization-and-framing.md)), and the HMI uses
