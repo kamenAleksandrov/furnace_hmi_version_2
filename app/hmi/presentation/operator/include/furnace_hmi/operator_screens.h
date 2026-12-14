@@ -875,6 +875,9 @@ struct furnace_hmi_operator_screens {
     bool proposal_open;
     uint32_t proposal_shown_transaction;
     uint32_t proposal_shown_revision;
+    bool proposal_shown_live;
+    bool proposal_shown_valid;
+    bool proposal_shown_superseded;
     /* M21-7d-2 review: the curing estimate the panel drew, which a Confirm accepts, and the
      * program a Start names, which becomes the running program only when its run starts. */
     uint32_t proposal_shown_remaining_s;

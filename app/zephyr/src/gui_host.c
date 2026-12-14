@@ -48,6 +48,9 @@ bool furnace_hmi_gui_host_init(furnace_hmi_gui_host_t *host, lv_obj_t *parent, u
 void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
 {
     furnace_hmi_operator_request_t request;
+    /* Requests came from the view before this pass takes the next observation. */
+    const uint32_t start_generation = host->observation.start_generation;
+    const bool current = host->observation.availability == FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
     bool refresh = false;
 
     if (furnace_hmi_controller_link_take(&host->observation, &host->seen)) {
@@ -152,9 +155,14 @@ void furnace_hmi_gui_host_pass(furnace_hmi_gui_host_t *host, uint32_t now_ms)
     while (furnace_hmi_operator_screens_take_request(&host->screens, &request)) {
         /* Static: a command holds a whole program (M21-7a); only the GUI context uses it. */
         static furnace_hmi_command_t command;
-        const uint32_t submission = furnace_hmi_operator_command_for(&request, &command)
-                                        ? furnace_hmi_controller_link_submit(&command)
-                                        : 0U;
+        uint32_t submission = 0U;
+
+        if (furnace_hmi_operator_command_for(&request, &command)) {
+            command.start_generation = start_generation;
+            if (current || !furnace_hmi_command_is_start(command.kind)) {
+                submission = furnace_hmi_controller_link_submit(&command);
+            }
+        }
 
         furnace_hmi_operator_screens_request_submitted(&host->screens, request.kind, submission);
     }

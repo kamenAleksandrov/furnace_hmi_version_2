@@ -345,6 +345,9 @@ void furnace_hmi_controller_dashboard_state(const furnace_hmi_controller_observa
     s->stop_feedback = feedback(&o->stop, &o->stop_refusal);
     /* The client ends the proposal itself when the session or transaction ends. */
     start_proposal(&o->start_proposal, &s->start_proposal);
+    if (furnace_hmi_controller_temperature_validity(o) != FURNACE_HMI_VALUE_VALIDITY_CURRENT) {
+        s->start_proposal.measured_valid = false;
+    }
     if (!o->status_valid || o->availability == FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE) {
         return;
     }

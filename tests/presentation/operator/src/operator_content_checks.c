@@ -1946,6 +1946,37 @@ static int start_checks(const char **failure)
     if (screens.page == FURNACE_HMI_OPERATOR_PAGE_RUNNING) {
         return failed(failure, "A proposal is shown as a run.", 603);
     }
+    /* Verifies: REQ-FUN-018, REQ-FUN-021, TEST-011. A cached valid reading is not live. */
+    state.availability = FURNACE_HMI_STATE_AVAILABILITY_STALE;
+    if (!update() || !screens.proposal_open ||
+        furnace_hmi_probe_enabled(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM)) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_ALERT_LINK_LOST_DETAIL)) {
+        return failed(failure, "A stale proposal still offers Confirm or shows a live reading.", 1101);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM));
+    if (!no_request()) {
+        return failed(failure, "A late Confirm tap escaped after telemetry went stale.", 1102);
+    }
+    state.availability = FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE;
+    if (!update() || !screens.proposal_open ||
+        furnace_hmi_probe_enabled(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM)) || !no_request()) {
+        return failed(failure, "Unavailable data permits confirmation.", 1103);
+    }
+    state.availability = FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
+    if (!update() || !screens.proposal_open || !modal_contains("82.4") ||
+        !furnace_hmi_probe_enabled(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM)) || !no_request()) {
+        return failed(failure, "Restoring live data must wait for an explicit new tap.", 1104);
+    }
+    state.start_pending_revision = 3U;
+    if (!update() || !screens.proposal_open ||
+        furnace_hmi_probe_enabled(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM)) ||
+        !modal_says(FURNACE_HMI_UI_STRING_UI_LAB_START_REASON_10)) {
+        return failed(failure, "A replacement announced before its details must block Confirm.", 1105);
+    }
+    furnace_hmi_probe_click(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_START_CONFIRM));
+    if (!no_request()) {
+        return failed(failure, "A superseded proposal was confirmed.", 1106);
+    }
     /* A new revision with an invalid temperature: shown as it now is, and Confirm is off. */
     proposal(12U, 3U, false);
     if (!update() || !screens.proposal_open ||
