@@ -1475,6 +1475,12 @@ static void on_status(furnace_hmi_controller_client_t *c, const struct furnace_w
         return;
     }
     copy_status(o, s);
+    c->status_fault_revision = s->fault_list_revision;
+    if (o->faults_valid && !o->faults_outdated &&
+        c->status_fault_revision != c->applied_fault_revision) {
+        /* A covered clear or repeat can change the list without a FAULT_EVENT. */
+        refresh(c);
+    }
     if (!c->clock_hold || (int32_t)(s->status_sequence - c->clock_hold_sequence) > 0) {
         c->clock_hold = false;
         o->clock_valid = true;
@@ -1582,6 +1588,15 @@ static void on_snapshot_end(furnace_hmi_controller_client_t *c,
     if (ours) {
         o->snapshot_request = FURNACE_HMI_REQUEST_COMPLETED;
     }
+    if (o->status_valid && o->status_sequence >= end->status_sequence &&
+        c->status_fault_revision != end->fault_list_revision) {
+        /* A publication overtook this snapshot. Keep the last complete list marked
+         * outdated. A pending explicit request still supersedes request zero. */
+        c->pending_fault_pages_seen = false;
+        refresh(c);
+        return;
+    }
+    c->applied_fault_revision = end->fault_list_revision;
     (void)memcpy(o->faults, c->pending_faults, sizeof(o->faults));
     o->fault_count = c->pending_fault_count;
     o->faults_valid = true;

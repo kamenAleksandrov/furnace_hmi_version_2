@@ -128,6 +128,9 @@ typedef struct {
 
     /* The snapshot being received, and its FAULT_LIST pages. */
     bool snapshot_active;
+    /* Session-local equality tokens. Valid with status_valid and faults_valid respectively. */
+    uint32_t status_fault_revision;
+    uint32_t applied_fault_revision;
     bool pending_fault_pages_ok;
     bool pending_fault_pages_seen;
     uint8_t pending_fault_total;

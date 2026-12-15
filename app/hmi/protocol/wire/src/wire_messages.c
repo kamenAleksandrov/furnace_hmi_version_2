@@ -893,6 +893,7 @@ static void io_msg_status(struct wire_io *io, struct furnace_wire_status *m)
 	io_equipment(io, &m->equipment);
 	io_u8(io, &m->wall_state);
 	io_i64(io, &m->wall_ms);
+	io_u32(io, &m->fault_list_revision);
 }
 
 static void io_msg_snapshot_end(struct wire_io *io, struct furnace_wire_snapshot_end *m)
@@ -902,6 +903,7 @@ static void io_msg_snapshot_end(struct wire_io *io, struct furnace_wire_snapshot
 	io_u32(io, &m->fault_sequence);
 	io_u32(io, &m->run_event_sequence);
 	io_u32(io, &m->library_revision);
+	io_u32(io, &m->fault_list_revision);
 }
 
 static void io_msg_capabilities(struct wire_io *io, struct furnace_wire_capabilities *m)

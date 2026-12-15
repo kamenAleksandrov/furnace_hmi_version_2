@@ -62,6 +62,7 @@ typedef struct {
     uint8_t damaged_entry;
     /* What the scripted STATUS reports besides its defaults (M21-7a). */
     uint32_t status_library_revision;
+    uint32_t list_revision;
     /* M21-7e: the controller clock the fixture's STATUS reports. */
     uint8_t status_wall_state;
     int64_t status_wall_ms;
@@ -386,6 +387,7 @@ static void send_status(uint32_t sequence, int32_t temperature, uint8_t validity
     (void)memset(s->session_id, session, FURNACE_WIRE_SESSION_ID_SIZE);
     s->status_sequence = sequence;
     s->library_revision = fx.status_library_revision;
+    s->fault_list_revision = fx.list_revision;
     s->wall_state = fx.status_wall_state;
     s->wall_ms = fx.status_wall_ms;
     s->start = fx.status_start;
@@ -480,6 +482,7 @@ static void send_snapshot_end(uint32_t request_id, uint32_t status_sequence, uin
 {
     start_out(FURNACE_WIRE_MSG_SNAPSHOT_END);
     fx.out.u.snapshot_end.request_id = request_id;
+    fx.out.u.snapshot_end.fault_list_revision = fx.list_revision;
     fx.out.u.snapshot_end.status_sequence = status_sequence;
     fx.out.u.snapshot_end.fault_sequence = fault_seq;
     fx.out.u.snapshot_end.run_event_sequence = run_seq;
@@ -573,7 +576,7 @@ static void handshake_to_current(void)
     EXPECT(o->identity_known && o->session_id[0] == SESSION_A && o->session_id[15] == SESSION_A,
            "controller session");
     EXPECT(o->firmware_id == 1U && o->boot_count == 7U, "firmware and boot count");
-    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 18U, "version 0.18");
+    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 19U, "version 0.19");
     EXPECT(o->capabilities_valid && strcmp(o->model_id, "FX-SIM-A") == 0, "model");
     EXPECT(o->status_interval_ms == 200U && o->heartbeat_interval_ms == 500U &&
                o->link_silence_ms == 3000U,
@@ -1634,6 +1637,40 @@ static void link_lost_ends_an_ordinary_command(void)
     keep_current(FURNACE_HMI_CLIENT_COMMAND_RETRY_MS * 2U);
     EXPECT(sent_since(mark, FURNACE_WIRE_MSG_MANUAL_START) == 0U,
            "a Start is never sent again after a reconnect");
+    end();
+}
+
+/* WI-H07, TEST-006. No FAULT_EVENT accompanies these changes. */
+static void list_revision_refresh(void)
+{
+    size_t mark;
+    uint32_t first;
+
+    begin_commands("covered clear, repeat, rollover and concurrent Stop");
+    mark = fx.sent_count;
+    fx.list_revision = UINT32_MAX;
+    keep_current(200U);
+    first = obs()->snapshot_request_id;
+    EXPECT(obs()->faults_outdated && obs()->fault_count == 1U, "retain the last list as outdated");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 1U, "revision requests a snapshot");
+    (void)submit(FURNACE_HMI_COMMAND_STOP, 1U);
+    EXPECT(fx.last_command_type == FURNACE_WIRE_MSG_RUN_STOP, "Stop proceeds during refresh");
+    fx.list_revision = 0U;
+    keep_current(400U);
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 1U, "coalesce while pending");
+    fx.list_revision = UINT32_MAX;
+    send_fault_list(first, 11U, 0U, 0U, 0U);
+    send_snapshot_end(first, 11U, 3U, 5U);
+    advance(10U);
+    EXPECT(obs()->faults_outdated && obs()->fault_count == 1U, "no stale empty list applied");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 2U, "one follow-up after wrap");
+    fx.list_revision = 0U;
+    send_fault_list(obs()->snapshot_request_id, 13U, 2U, 0U, 2U);
+    send_snapshot_end(obs()->snapshot_request_id, 13U, 3U, 5U);
+    advance(10U);
+    keep_current(200U);
+    EXPECT(!obs()->faults_outdated && obs()->fault_count == 2U, "complete list despite unchanged event sequence");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_SNAPSHOT_REQUEST) == 2U, "matching status stays quiet");
     end();
 }
 
@@ -4845,6 +4882,7 @@ int controller_client_tests_run(void)
     duplicate_on_retry_is_unresolved();
     service_refusal();
     link_lost_ends_an_ordinary_command();
+    list_revision_refresh();
     stop_survives_a_reconnect();
     session_change_unresolves_both();
     stop_unresolved_by_the_controller();
