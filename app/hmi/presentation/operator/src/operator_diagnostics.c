@@ -1258,6 +1258,13 @@ uint8_t operator_health_rows(operator_health_section_t section, const operator_h
         break;
     case OPERATOR_HEALTH_COMMUNICATION:
         add_parts(health, communication_parts, sizeof(communication_parts), rows, &count, capacity);
+        if (health->uart_available) {
+            (void)snprintf(value, sizeof(value), text_of(FURNACE_HMI_UI_STRING_HEALTH_UART_FORMAT),
+                           (unsigned int)health->uart_rx_dropped, (unsigned int)health->uart_tx_dropped,
+                           (unsigned int)health->uart_line_errors);
+        }
+        add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_UART,
+                 health->uart_available ? value : text_of(FURNACE_HMI_UI_STRING_HEALTH_PART_NOT_REPORTED));
         connection_text(in, value, sizeof(value));
         add_fact(rows, &count, capacity, FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTION, value);
         if (c != NULL) {

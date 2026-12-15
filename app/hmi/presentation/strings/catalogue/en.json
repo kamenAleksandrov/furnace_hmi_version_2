@@ -1064,6 +1064,8 @@
     "HEALTH_INSTALL_1": "installation pending",
     "HEALTH_INSTALL_2": "installation stored, used after a restart",
     "HEALTH_INSTALL_3": "installation failed",
+    "HEALTH_UART": "Controller UART since boot",
+    "HEALTH_UART_FORMAT": "RX lost %u B, TX lost %u B, line reports %u",
     "HEALTH_LINK_DETAIL_FORMAT": "Framing %u, length/CRC %u, protocol %u, events dropped %u",
     "HEALTH_DISPLAY_CONNECTION": "This display's connection",
     "HEALTH_DISPLAY_CONNECTED": "Connected",

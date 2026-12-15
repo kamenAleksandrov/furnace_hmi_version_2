@@ -731,6 +731,7 @@ ZTEST(controller_workflows, test_e_device_log_and_health)
 
     zassert_true(wait_until(health_reported), "no current health report");
     zassert_true(health.subsystem_count > 0U, "no subsystems");
+    zassert_false(health.uart_available, "a pseudo-terminal has no controller UART data");
     printk("workflow: health overall %u, %u subsystems, boot %u, uptime %u s, faults %u/%u/%u\n",
            health.overall, health.subsystem_count, health.boot_count,
            (unsigned int)(health.uptime_ms / 1000U), health.faults_active, health.faults_latched,
@@ -749,7 +750,7 @@ ZTEST(controller_workflows, test_e_device_log_and_health)
         zassert_true(c.status_known && c.link == FURNACE_HMI_STATE_AVAILABILITY_CURRENT, "no current status");
         zassert_true(c.measurement_state >= 1U && c.measurement_state <= 6U, "measurement %u is not a SENS-08 state",
                      c.measurement_state);
-        zassert_true(c.protocol_known && c.protocol_major == 0U && c.protocol_minor == 19U, "protocol %u.%u",
+        zassert_true(c.protocol_known && c.protocol_major == 0U && c.protocol_minor == 20U, "protocol %u.%u",
                      c.protocol_major, c.protocol_minor);
         zassert_true(c.storage == 1U && c.log_persistent, "the simulated store: storage %u, logs %u", c.storage,
                      c.log_persistent ? 1U : 0U);

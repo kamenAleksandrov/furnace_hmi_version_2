@@ -171,6 +171,10 @@ void furnace_hmi_diagnostics_on_health(furnace_hmi_controller_diagnostics_t *d,
     r->faults_unacknowledged = h->faults_unacknowledged;
     r->service_s = h->service_s;
     r->service_valid = h->service_valid;
+    r->uart_available = h->uart_available;
+    r->uart_rx_dropped = h->uart_available ? h->uart_rx_dropped : 0U;
+    r->uart_tx_dropped = h->uart_available ? h->uart_tx_dropped : 0U;
+    r->uart_line_errors = h->uart_available ? h->uart_line_errors : 0U;
     changed(d);
 }
 

@@ -916,6 +916,10 @@ struct furnace_wire_health {
 	uint8_t faults_unacknowledged;
 	uint32_t service_s;
 	bool service_valid;
+	bool uart_available;
+	uint32_t uart_rx_dropped;
+	uint32_t uart_tx_dropped;
+	uint32_t uart_line_errors;
 };
 
 struct furnace_wire_event_history_page {

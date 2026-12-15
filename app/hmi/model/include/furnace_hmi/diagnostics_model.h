@@ -57,6 +57,11 @@ typedef struct {
     uint8_t overall;
     bool reset_cause_known;
     uint32_t reset_cause;
+    /** Controller UART support counts since boot. Independent of LINK and display counters. */
+    bool uart_available;
+    uint32_t uart_rx_dropped;
+    uint32_t uart_tx_dropped;
+    uint32_t uart_line_errors;
     uint8_t subsystem_count;
     furnace_hmi_controller_subsystem_t subsystems[FURNACE_HMI_CONTROLLER_HEALTH_SUBSYSTEMS];
     uint8_t faults_active;

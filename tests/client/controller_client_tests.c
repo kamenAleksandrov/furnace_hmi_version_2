@@ -576,7 +576,7 @@ static void handshake_to_current(void)
     EXPECT(o->identity_known && o->session_id[0] == SESSION_A && o->session_id[15] == SESSION_A,
            "controller session");
     EXPECT(o->firmware_id == 1U && o->boot_count == 7U, "firmware and boot count");
-    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 19U, "version 0.19");
+    EXPECT(o->controller_proto_major == 0U && o->controller_proto_minor == 20U, "version 0.20");
     EXPECT(o->capabilities_valid && strcmp(o->model_id, "FX-SIM-A") == 0, "model");
     EXPECT(o->status_interval_ms == 200U && o->heartbeat_interval_ms == 500U &&
                o->link_silence_ms == 3000U,
@@ -3288,6 +3288,10 @@ static void send_health(uint32_t request_id, uint8_t session, uint8_t overall)
     h->faults_unacknowledged = 3U;
     h->service_s = 3600U;
     h->service_valid = true;
+    h->uart_available = true;
+    h->uart_rx_dropped = 9U;
+    h->uart_tx_dropped = 17U;
+    h->uart_line_errors = UINT32_MAX;
     send_out();
     advance(10U);
 }
@@ -3408,7 +3412,9 @@ static void health_reported(void)
            "the fourteenth subsystem of wire 0.18 kept");
     EXPECT(health()->faults_active == 1U && health()->faults_latched == 2U &&
                health()->faults_unacknowledged == 3U && health()->service_s == 3600U &&
-               health()->service_valid,
+               health()->service_valid && health()->uart_available &&
+               health()->uart_rx_dropped == 9U && health()->uart_tx_dropped == 17U &&
+               health()->uart_line_errors == UINT32_MAX,
            "counts and service hours");
     keep_current(FURNACE_HMI_CLIENT_HEALTH_INTERVAL_MS - 200U);
     EXPECT(fx.health_sent == 1U, "not again within the interval");
