@@ -1,5 +1,20 @@
 # Project status
 
+## 2026-12-15 · WI-I01 reference and D12 direction
+
+Documentation only on docs/i01-reference above #54. Updated
+[protocol reference](../02-protocol/PROTOCOL_REQUIREMENTS.md) and this
+handoff. All eight manifest hashes match the firmware sources and generated
+vectors. Formal client review and controller R2/R3 remain open.
+
+D12 owner direction for both presentations. Report the chamber program
+outcome. Suggested normal summary “Program complete”. For a completed
+run requiring review, show “Program complete with deviations” and make
+the relevant records accessible. An unassessed material result alone
+does not warrant a warning. Keep stopped and interrupted outcomes distinct
+and preserve required prompts and urgent faults. Check both presentations
+before claiming UI delivery. No UI, control or protocol runtime changes.
+
 ## 2026-12-15 · Owner release decisions and WI-H02 authoring
 
 HMI `docs/hmi-release-decisions` on #53, tested code

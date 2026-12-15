@@ -8,6 +8,18 @@ a pinned copy of the controller's codec
 ([ADR-0009](../07-decisions/0009-protocol-source-sharing.md)). UART parameters
 and the production link remain open ([ADR-0006](../07-decisions/0006-transport-selection.md)).
 
+## Current interface reference
+
+WI-I01, 15 December 2026. The controller owns the
+[semantic specification 0.15.1](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/interfaces/controller-hmi-interface.md)
+and [draft wire 0.18](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/interfaces/controller-wire-format.md).
+This clarification leaves the ADR-0009 codec pin and exact draft match intact.
+The client selects advice by fault ID. INHIBITED retains its aggregate
+meaning. START_REQUEST stays 32 bytes. The 1024-byte bound is payload only.
+See the [cross-check](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/architecture/interface-1.0-freeze-readiness.md#8-draft-018-cross-check)
+for the remaining paired review. List invalidation and UART reporting are
+proposals. No new fields, 1.x negotiation or release acceptance are implied.
+
 ## Required outcomes
 
 The eventual protocol must let the HMI:
