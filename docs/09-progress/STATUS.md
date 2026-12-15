@@ -1,6 +1,27 @@
 # Project status
 
-## WI-I06 D03 · execution plan · 15 December 2026
+## WI-I06 D03 · host results · 15 December 2026
+
+Branch feat/i06-support above #56. Pair with firmware 820c325 above #119.
+Replace both draft peers together. [Controller evidence](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/c3fd6d6/docs/verification/WI-I06-uart-counters.md).
+The 0.20 HEALTH extension is separate from LINK and diagnostic recording.
+The hardware link, qualified reviews and cross-boot wear budget remain open.
+
+SIMULATION ONLY. HMI 2e1dfb4 and LVGL 85aa60d. Controller client native_sim
+passed. Paired client 14/14 and operator 10/10 passed with zero skips.
+The PTY reports unavailable. Both sync_controller_wire.py checks passed.
+MSVC CTest 18/18 per size including geometry, wire and client at 800×480,
+800×640 and 1024×600. Browser hmi_web_demo_p1_smoke.cjs passed including
+Cyrillic, themes and pseudo language. Inspected Communication captures at
+all native sizes and the browser. The demo numbers are fixtures.
+
+Changes in app/hmi client/controller_diagnostics.c, model/diagnostics_model.h,
+operator_diagnostics.c, operator_screens.c, English and generated catalogues,
+wire codec and manifest, tests/client, tests/conformance/wire,
+tests/presentation/operator, tests/zephyr/controller_workflows, the HTML demo,
+tools/hmi_web_demo_p1_smoke.cjs, protocol requirements, traceability and this record.
+
+### Execution plan
 
 Use Device → Health → Communication in both presentations. Keep existing
 access, Back, stale and unavailable states in idle, running and cooling.
