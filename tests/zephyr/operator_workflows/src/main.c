@@ -971,17 +971,35 @@ ZTEST(operator_workflows, test_4_quality_decision_and_continue)
 
 static uint32_t covered_before;
 
-/*
- * The repeat's lag goes when the reading returns: the client's fault list does not show it, since a
- * clear under a cover is no fault event and no snapshot follows (HMI-COVER-FAULT-LIST), so the
- * workflow waits a time the controller's lag clears in.
- */
-#define LAG_CLEAR_MS 8000U
+/* WI-H07. Require controller evidence that the displayed list caught up. */
+static bool lag_cleared(void)
+{
+    if (!OBS.faults_valid || OBS.faults_outdated) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < OBS.fault_count; i++) {
+        if (OBS.faults[i].fault_id == 10U) { /* LAG */
+            return !OBS.faults[i].condition_active;
+        }
+    }
+    return OBS.covered_repeats >= COVER_REPEATS; /* entry retired after exhaustion */
+}
 
 /* A repeat released by the cover: counted, no decision asked, the session running. */
 static bool repeat_covered(void)
 {
-    return OBS.covered_repeats > covered_before && same_manual_running() && !SCREENS.decision_open;
+    if (!OBS.faults_valid || OBS.faults_outdated || OBS.covered_repeats <= covered_before ||
+        !same_manual_running() || SCREENS.decision_open) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < OBS.fault_count; i++) {
+        const furnace_hmi_controller_fault_t *f = &OBS.faults[i];
+
+        if (f->fault_id == 10U) { /* LAG */
+            return f->condition_active && f->covered_repeats == OBS.covered_repeats;
+        }
+    }
+    return false;
 }
 
 ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
@@ -995,7 +1013,7 @@ ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
     zassert_true(wait_for(continued, WAIT_MS), "the session does not continue: state %u", OBS.run_state);
     for (uint32_t repeat = 1U; repeat <= COVER_REPEATS; repeat++) {
         scenario("offset 0");
-        pump_for(LAG_CLEAR_MS);
+        zassert_true(wait_for(lag_cleared, 2U * WAIT_MS), "lag clear missing from the fault list");
         covered_before = OBS.covered_repeats;
         scenario("offset -300");
         zassert_true(wait_for(repeat_covered, 2U * WAIT_MS),
@@ -1013,7 +1031,7 @@ ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
     tap(modal_button(FURNACE_HMI_UI_STRING_UI_LAB_CLOSE), "Close");
     /* The budget is used up: the next repeat asks for a decision again. */
     scenario("offset 0");
-    pump_for(LAG_CLEAR_MS);
+    zassert_true(wait_for(lag_cleared, 2U * WAIT_MS), "lag clear missing from the fault list");
     scenario("offset -300");
     zassert_true(wait_for(decision_shown, 2U * WAIT_MS), "the repeat after the budget asks nothing: state %u",
                  OBS.run_state);

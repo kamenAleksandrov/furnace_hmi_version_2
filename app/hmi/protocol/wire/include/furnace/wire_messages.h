@@ -653,6 +653,7 @@ struct furnace_wire_status {
 	/* 0.16 amendment (M21-7e): the controller's wall clock at the capture. */
 	uint8_t wall_state;
 	int64_t wall_ms;
+	uint32_t fault_list_revision;
 };
 
 struct furnace_wire_snapshot_end {
@@ -661,6 +662,7 @@ struct furnace_wire_snapshot_end {
 	uint32_t fault_sequence;
 	uint32_t run_event_sequence;
 	uint32_t library_revision;
+	uint32_t fault_list_revision;
 };
 
 struct furnace_wire_capabilities {

@@ -1,5 +1,26 @@
 # Project status
 
+## 2026-12-15 · WI-H07 D02 · draft 0.19
+
+HMI feat/h07-list-refresh on #55. Controller pin 3d17dc2, paired firmware
+32cb573 above #118. Replace both 0.18 peers together. See
+[paired evidence](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/9555033/docs/verification/WI-H07-fault-list.md).
+D12 workpiece sensing remains a separately costed future option.
+
+Scripted revision refresh failed on the old client. After implementation,
+native_sim controller_client and wire_conformance passed. First paired
+attempt checked run count alone too early. Require a current active entry
+with the same count and wait for actual clear. Committed c7e3a96 then
+passed controller_workflow_check.py client 14/14 and operator 10/10 with
+no skips. sync_controller_wire.py --check and --against passed. Sustained
+pressure, physical timing, fault review and formal acceptance remain open.
+
+Changes in app/hmi/client (controller_client.h and .c), ADR-0009 generated
+codec and manifest in app/hmi/protocol/wire, tests/conformance/wire/wire_vectors_gen.c,
+tests/client/controller_client_tests.c, tests/zephyr/{controller_workflows,operator_workflows}/src/main.c,
+docs/02-protocol/PROTOCOL_REQUIREMENTS.md, docs/06-testing/{TRACEABILITY,RELEASE_COVERAGE_AUDIT}.md
+and docs/09-progress/{STATUS,CONTROLLER_INTEGRATION_BACKLOG}.md.
+
 ## 2026-12-15 · WI-I01 reference and D12 direction
 
 Documentation only on docs/i01-reference above #54. Updated
