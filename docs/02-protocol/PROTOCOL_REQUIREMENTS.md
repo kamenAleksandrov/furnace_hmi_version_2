@@ -10,15 +10,19 @@ and the production link remain open ([ADR-0006](../07-decisions/0006-transport-s
 
 ## Current interface reference
 
-WI-I01, 15 December 2026. The controller owns the
-[semantic specification 0.15.1](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/interfaces/controller-hmi-interface.md)
-and [draft wire 0.18](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/interfaces/controller-wire-format.md).
-This clarification leaves the ADR-0009 codec pin and exact draft match intact.
+WI-H07 and WI-I01, 15 December 2026. The controller owns the
+[semantic specification 0.16.0](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/3d17dc2/docs/interfaces/controller-hmi-interface.md)
+and [draft wire 0.19](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/3d17dc2/docs/interfaces/controller-wire-format.md).
+The ADR-0009 pin is 3d17dc2. Update both draft peers together. Under D02
+STATUS and SNAPSHOT_END carry a session-local fault list revision. The
+client keeps the previous list marked outdated until a complete matching
+snapshot arrives. A later differing publication while a request is pending
+requires a follow-up when the captured list has been overtaken. No change
+to event history, Stop semantics or controller authority.
 The client selects advice by fault ID. INHIBITED retains its aggregate
 meaning. START_REQUEST stays 32 bytes. The 1024-byte bound is payload only.
 See the [cross-check](https://github.com/kamenAleksandrov/furnace-firmware-v2/blob/95b3203/docs/architecture/interface-1.0-freeze-readiness.md#8-draft-018-cross-check)
-for the remaining paired review. List invalidation and UART reporting are
-proposals. No new fields, 1.x negotiation or release acceptance are implied.
+for the remaining paired review. UART reporting and 1.x negotiation remain open.
 
 ## Required outcomes
 

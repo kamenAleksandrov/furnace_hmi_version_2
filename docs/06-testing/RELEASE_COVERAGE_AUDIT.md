@@ -17,7 +17,7 @@ pairing or grant release acceptance.
 | Sensor warnings, WI-H03 | Firmware `app/api/src/status_map.c` reports Normal only | 51bc8e9 shows scripted Degraded and paired measurement loss. Restriction meanings and model policy remain open. |
 | English labels, WI-H11 | Running already checks Est. power kW in both labs. The original document-only assessment missed that evidence. | 91aac03 checks Celsius and estimated kW in Running and Manual, rejects a second Estimate caption and checks unavailable controller power. |
 | Priority, WI-H07 | The Manual workflow covers Stop without explicit history load | 8cca2bf exercises Stop during history reads. Other loads, event priority and physical timing remain open. |
-| Recurring quality fault, WI-F03 and WI-H07 | `test_4b_quality_recurrence_under_cover` passed. The browser has no cover budget. | D02 selects controller notification. Implementation remains open. No browser parity claim. |
+| Recurring quality fault, WI-F03 and WI-H07 | `test_4b_quality_recurrence_under_cover` passed. The browser has no cover budget. | D02 implemented on draft 0.19. Client tests and paired test_4b check the refreshed list and modal. No browser parity claim. |
 
 The requirements register still has 29 functional, 9 nonfunctional and 12
 protocol rows. The integration backlog now has **48** rows including
