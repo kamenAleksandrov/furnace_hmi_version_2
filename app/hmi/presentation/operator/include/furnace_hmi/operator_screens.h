@@ -109,7 +109,6 @@ typedef struct {
     int32_t rates[FURNACE_HMI_OPERATOR_MAX_STAGES];
     int32_t durations[FURNACE_HMI_OPERATOR_MAX_STAGES];
     uint8_t kinds[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    bool cooling_rate_enabled[FURNACE_HMI_OPERATOR_MAX_STAGES];
     bool valid[FURNACE_HMI_OPERATOR_MAX_STAGES];
     bool name_valid[FURNACE_HMI_OPERATOR_MAX_STAGES];
     char names[FURNACE_HMI_OPERATOR_MAX_STAGES][FURNACE_HMI_OPERATOR_NAME_CAPACITY];
@@ -746,7 +745,6 @@ struct furnace_hmi_operator_screens {
     bool manual_paused;
     bool manual_light_on;
     uint8_t draft_stage_kind;
-    bool draft_cooling_rate_enabled;
     /* A bounded, HMI-local edit session. These values are never sent to the
      * simulator/controller and are discarded unless the user explicitly saves
      * the whole session. */
@@ -754,7 +752,6 @@ struct furnace_hmi_operator_screens {
     int32_t staged_rates[FURNACE_HMI_OPERATOR_MAX_STAGES];
     int32_t staged_durations[FURNACE_HMI_OPERATOR_MAX_STAGES];
     uint8_t staged_kinds[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    bool staged_cooling_rate_enabled[FURNACE_HMI_OPERATOR_MAX_STAGES];
     bool staged_valid[FURNACE_HMI_OPERATOR_MAX_STAGES];
     uint8_t staged_program;
     uint8_t staged_stage_count;

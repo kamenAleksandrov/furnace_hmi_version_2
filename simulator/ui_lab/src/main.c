@@ -2409,6 +2409,16 @@ static int run_smoke_test(lv_display_t *display, ui_lab_context_t *context)
         context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_PROGRAM_EDITOR ||
         !tap_text(context, "+ Add stage") ||
         context->explorer.page != FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR) { return 3; }
+    /* Verifies: REQ-FUN-017, TEST-010. Cooling belongs to the controller. */
+    lv_obj_t *heating = find_button(context->explorer.stage_dialog,
+                                    ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HEATING));
+    lv_obj_t *hold = find_button(context->explorer.stage_dialog,
+                                 ui_string(FURNACE_HMI_UI_STRING_UI_LAB_STAGE_HOLD));
+    if (!heating || !hold || lv_obj_get_parent(heating) != lv_obj_get_parent(hold) ||
+        lv_obj_get_child_count(lv_obj_get_parent(heating)) != 2U) {
+        fprintf(stderr, "Stage editor must offer Heating and Hold only.\n");
+        return 3;
+    }
     int32_t before = context->explorer.draft_target_c;
     lv_obj_t *increase = find_button(context->explorer.root, ui_string(FURNACE_HMI_UI_STRING_UI_LAB_INCREASE));
     if (!increase) { return 3; }

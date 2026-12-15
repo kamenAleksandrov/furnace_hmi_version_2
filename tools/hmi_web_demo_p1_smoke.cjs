@@ -642,6 +642,9 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     await evaluate('openProgramEditor(-1);programEditor.name="Fill check";programEditor.stages=[{kind:"Heating",target:120,rateTenths:10,minutes:NaN}];openStageEditor(0)');
     assert.strictEqual(await evaluate('document.getElementById("stage-minutes").value'), '…');
     await waitFor('document.getElementById("stage-minutes").value === "97"', 30);
+    // Verifies: REQ-FUN-017, TEST-010. Final cooling is automatic.
+    assert.deepStrictEqual(await evaluate('[...document.querySelectorAll("#stage-dialog .stage-types button")].map(b=>b.textContent.trim())'),
+      ['Heating', 'Hold']);
     assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent'), 'Curing estimate: 1 h 37 min.');
     await evaluate('changeStage("minutes",60)');
     assert.strictEqual(await evaluate('document.querySelector("#stage-dialog .edit-note").textContent'), 'Checking with the controller…');
