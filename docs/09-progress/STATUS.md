@@ -1,5 +1,16 @@
 # Project status
 
+## WI-I06 D03 · execution plan · 15 December 2026
+
+Use Device → Health → Communication in both presentations. Keep existing
+access, Back, stale and unavailable states in idle, running and cooling.
+Show a neutral controller UART row with RX/TX bytes lost and line reports
+since boot. No controls, operator alert or new persistent record. Existing
+connection loss behavior remains. Controller owns counts and health.
+REQ-FUN-029, TEST-017, PROTO-007, ADR-0009 and ADR-0020 apply. Verify
+the wire pin and client, browser workflow and MSVC lab at all three sizes.
+Keep physical link validation and storage budgeting separate.
+
 ## 2026-12-15 · WI-H07 D02 · draft 0.19
 
 HMI feat/h07-list-refresh on #55. Controller pin 3d17dc2, paired firmware

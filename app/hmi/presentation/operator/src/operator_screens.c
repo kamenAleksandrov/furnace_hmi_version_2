@@ -8125,7 +8125,7 @@ static bool device_build_controller_log(furnace_hmi_operator_screens_t *explorer
 #define SIMULATED_STORAGE_OK 1U
 #define SIMULATED_STORE_READY 3U
 #define SIMULATED_PROTOCOL_MAJOR 0U
-#define SIMULATED_PROTOCOL_MINOR 18U
+#define SIMULATED_PROTOCOL_MINOR 20U
 /* Wire 0.18 (furnace WI-J12): the controller reports fourteen subsystems. */
 #define SIMULATED_SUBSYSTEMS 14U
 #define SIMULATED_SENSORS_VALID 0x2U /* aggregate VALID */
@@ -8285,6 +8285,10 @@ static void simulate_health(furnace_hmi_operator_screens_t *explorer)
                                                                                      : FURNACE_HMI_HEALTH_UNKNOWN;
     health->uptime_ms = SIMULATED_UPTIME_MS;
     health->boot_count = SIMULATED_BOOT;
+    health->uart_available = true;
+    health->uart_rx_dropped = 7U;
+    health->uart_tx_dropped = 5U;
+    health->uart_line_errors = 3U;
     health->subsystem_count = SIMULATED_SUBSYSTEMS;
     for (uint8_t index = 0U; index < SIMULATED_SUBSYSTEMS; ++index) {
         health->subsystems[index].subsystem = (uint8_t)(index + 1U);

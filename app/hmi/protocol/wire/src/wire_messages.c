@@ -1207,6 +1207,10 @@ static void io_msg_health(struct wire_io *io, struct furnace_wire_health *m)
 	io_u8(io, &m->faults_unacknowledged);
 	io_u32(io, &m->service_s);
 	io_bool(io, &m->service_valid);
+	io_bool(io, &m->uart_available);
+	io_u32(io, &m->uart_rx_dropped);
+	io_u32(io, &m->uart_tx_dropped);
+	io_u32(io, &m->uart_line_errors);
 }
 
 static void io_msg_event_history_page(struct wire_io *io, struct furnace_wire_event_history_page *m)

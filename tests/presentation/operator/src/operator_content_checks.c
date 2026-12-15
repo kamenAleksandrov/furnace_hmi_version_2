@@ -2809,6 +2809,10 @@ static void health_dashboard_fixture(void)
     health_fixture.service_valid = true;
     health_fixture.service_s = 7200U;
     health_fixture.retries = 4U;
+    health_fixture.uart_available = true;
+    health_fixture.uart_rx_dropped = 7U;
+    health_fixture.uart_tx_dropped = 5U;
+    health_fixture.uart_line_errors = 3U;
 
     (void)memset(&conditions_fixture, 0, sizeof(conditions_fixture));
     conditions_fixture.status_known = true;
@@ -2818,7 +2822,7 @@ static void health_dashboard_fixture(void)
     conditions_fixture.store_readiness = 3U; /* READY */
     conditions_fixture.link = FURNACE_HMI_STATE_AVAILABILITY_CURRENT;
     conditions_fixture.protocol_known = true;
-    conditions_fixture.protocol_minor = 18U;
+    conditions_fixture.protocol_minor = 20U;
     conditions_fixture.frames_dropped = 2U;
     conditions_fixture.frames_ignored = 1U;
 }
@@ -2854,7 +2858,7 @@ static int health_checks(const char **failure)
         !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_SERVICE_FORMAT, 2U))) {
         return failed(failure, "Sensors or Maintenance do not show the measurement or the service hours.", 1105);
     }
-    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT), 0U, 18U);
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED_FORMAT), 0U, 20U);
     if (!says(text)) {
         return failed(failure, "Communication does not show this display's connection.", 1106);
     }
@@ -2938,6 +2942,13 @@ static int health_checks(const char **failure)
     (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_ERRORS_FORMAT), 2U, 1U, 0U, 0U);
     if (!says(text) || !says(formatted(FURNACE_HMI_UI_STRING_HEALTH_COUNT_FORMAT, 4U))) {
         return failed(failure, "This display's link errors or repeated reads are not shown.", 1114);
+    }
+    (void)section_back();
+
+    (void)snprintf(text, sizeof(text), furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_HEALTH_UART_FORMAT), 7U, 5U, 3U);
+    if (!open_section(FURNACE_HMI_UI_STRING_HEALTH_SECTION_3) ||
+        !page_says(FURNACE_HMI_UI_STRING_HEALTH_UART) || !says(text)) {
+        return failed(failure, "Controller UART support counts missing or conflated with LINK.", 1191);
     }
     (void)section_back();
 

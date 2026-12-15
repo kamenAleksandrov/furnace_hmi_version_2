@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1445 of 1445 strings; missing entries are NULL and fall back to English. */
+/* en: 1447 of 1447 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -1051,6 +1051,8 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_HEALTH_INSTALL_1] = "installation pending",
     [FURNACE_HMI_UI_STRING_HEALTH_INSTALL_2] = "installation stored, used after a restart",
     [FURNACE_HMI_UI_STRING_HEALTH_INSTALL_3] = "installation failed",
+    [FURNACE_HMI_UI_STRING_HEALTH_UART] = "Controller UART since boot",
+    [FURNACE_HMI_UI_STRING_HEALTH_UART_FORMAT] = "RX lost %u B, TX lost %u B, line reports %u",
     [FURNACE_HMI_UI_STRING_HEALTH_LINK_DETAIL_FORMAT] = "Framing %u, length/CRC %u, protocol %u, events dropped %u",
     [FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTION] = "This display's connection",
     [FURNACE_HMI_UI_STRING_HEALTH_DISPLAY_CONNECTED] = "Connected",
