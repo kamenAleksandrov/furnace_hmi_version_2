@@ -988,7 +988,18 @@ static bool lag_cleared(void)
 /* A repeat released by the cover: counted, no decision asked, the session running. */
 static bool repeat_covered(void)
 {
-    return OBS.covered_repeats > covered_before && same_manual_running() && !SCREENS.decision_open;
+    if (!OBS.faults_valid || OBS.faults_outdated || OBS.covered_repeats <= covered_before ||
+        !same_manual_running() || SCREENS.decision_open) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < OBS.fault_count; i++) {
+        const furnace_hmi_controller_fault_t *f = &OBS.faults[i];
+
+        if (f->fault_id == 10U) { /* LAG */
+            return f->condition_active && f->covered_repeats == OBS.covered_repeats;
+        }
+    }
+    return false;
 }
 
 ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
