@@ -1,5 +1,31 @@
 # Project status
 
+## 2026-12-15 · Owner release decisions and WI-H02 authoring
+
+HMI `docs/hmi-release-decisions` on #53, tested code
+`8ca2537d8e3bc97f3b9d0a6cc977a1b0820c2da4`. See firmware
+`docs/project/owner-decisions-2026-12-15.md` for D01–D12.
+
+- D05. Both selectors already offered Heating and Hold only. Removed
+  unused native COOL actions, negative draft rate handling and unused
+  cooling-rate session fields. Existing cooling displays and automatic
+  cooling remain. Updated REQ-FUN-017 and PROTO-011. Native lab and
+  browser tests check both selectors. No wire or stored recipe change.
+- D01. Develop on host first. Custom HMI R1 design, 1024×600 resistive
+  touch, pending board availability and engineering checks. D10 English UI
+  with Cyrillic program names retained. D11 export deferred.
+- D02 controller notification and D03 support counters need interface
+  review. Keep raw errors out of routine operator warnings. D06 reuse
+  (WI-H14) and D08 independent supervision (WI-H15) are requirements,
+  not implemented here. Service reminders, door and light await the team.
+  Keep curing acceptance separate pending process criteria.
+- SIMULATION ONLY. MSVC Debug UI lab CTest 18/18 per size at 800x480,
+  800x640 and 1024x600. Browser `node tools/hmi_web_demo_p1_smoke.cjs`
+  passed including Cyrillic. Paired native_sim with firmware main
+  `239ee46` and LVGL `85aa60d` using `west build` and
+  `tools/controller_workflow_check.py`: client 14/14 and operator 10/10,
+  zero skips. WSL `verify-out/owner-d05/` logs and hashes checked.
+
 ## 2026-12-14 · WI-H11 Celsius, power and release evidence
 
 `test/h11-coverage` on HMI #52. Tested source

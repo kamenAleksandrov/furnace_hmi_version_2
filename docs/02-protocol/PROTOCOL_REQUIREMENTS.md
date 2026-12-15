@@ -45,7 +45,8 @@ if policy or state changes. The HMI must not synthesize a one-time event from
 raw counters or regard dismissal as acknowledgement.
 
 Program-authoring capability metadata must state which stage kinds and fields
-are currently permitted, their bounds/steps, and the available cooling modes.
+are currently permitted and their bounds and steps. The first release authors
+Heating and Hold only. Final cooling is automatic (owner D05, 2026-12-15).
 It is session-scoped observation, not a substitute for validation. A submitted
 draft needs a correlated accepted/rejected result with stable reasons suitable
 for a specific field or cross-field relationship.

@@ -17,7 +17,7 @@ pairing or grant release acceptance.
 | Sensor warnings, WI-H03 | Firmware `app/api/src/status_map.c` reports Normal only | 51bc8e9 shows scripted Degraded and paired measurement loss. Restriction meanings and model policy remain open. |
 | English labels, WI-H11 | Running already checks Est. power kW in both labs. The original document-only assessment missed that evidence. | 91aac03 checks Celsius and estimated kW in Running and Manual, rejects a second Estimate caption and checks unavailable controller power. |
 | Priority, WI-H07 | The Manual workflow covers Stop without explicit history load | 8cca2bf exercises Stop during history reads. Other loads, event priority and physical timing remain open. |
-| Recurring quality fault, WI-F03 and WI-H07 | `test_4b_quality_recurrence_under_cover` passed. The browser has no cover budget. | HMI-COVER-FAULT-LIST needs a refresh decision. No browser parity claim. |
+| Recurring quality fault, WI-F03 and WI-H07 | `test_4b_quality_recurrence_under_cover` passed. The browser has no cover budget. | D02 selects controller notification. Implementation remains open. No browser parity claim. |
 
 The requirements register still has 29 functional, 9 nonfunctional and 12
 protocol rows. The integration backlog now has **48** rows including
@@ -42,15 +42,15 @@ the full historical inventory.
 | Controller integration backlog | 47 | 8 | 25 | 11 | 0 | 3 |
 | Workflows (operator, client, web, documented) | 40 | 31 | 9 | 0 | 0 | 0 |
 
-## Gaps that need a decision
+## Owner follow-up · 2026-12-15
 
-| Gap | Rows | What has to be decided |
+| Gap | Rows | Decision or open scope |
 |---|---|---|
-| COOL in the program editor | REQ-FUN-017, PROTO-011 | REQUIREMENTS.md lists COOL drafts and the screens still have COOL actions (`operator_screens.c:161-163`), while the implementation plan and WI-H02 say no authored COOL (furnace CFL-01, WI-A08). Remove the actions and amend the requirement, or keep COOL for WI-A08 |
-| Run reuse | REQ-FUN-012 | Whether "reuse a run as a new draft" is in the first release; no action or work item exists |
-| Service-period policy | REQ-FUN-016, PROTO-010 | The one-time acknowledgement has no controller support; furnace SD-20 made service hours first-release but did not define a service period |
-| Light request | CTRL-LIGHT, documented Light workflow | No work item and no test; whether the first furnace has a light (hardware) |
-| HMI health supervision | REQ-NFR-008 | Deferred only in TRACEABILITY; needs a recorded decision or a work item |
+| COOL in the program editor | REQ-FUN-017, PROTO-011 | D05. Heating and Hold only. Both selectors checked on 8ca2537. Automatic final cooling remains. |
+| Run reuse | REQ-FUN-012 | D06. First release, independent draft. WI-H14 pending. |
+| Service-period policy | REQ-FUN-016, PROTO-010 | D07. Reminder policy deferred. Existing service hours and controller restart scope unchanged. |
+| Light request | CTRL-LIGHT, documented Light workflow | D09. Deferred with door assessment to the team. |
+| HMI health supervision | REQ-NFR-008 | D08. First release, including reconnection without replay. WI-H15 pending. |
 | Open backlog designs | HMI-BACKGROUND-COOLING, HMI-MANUAL-COOLING-TARGET, HMI-IDLE-INHIBIT, CTRL-COOLING, CTRL-SETPOINT, CTRL-EVENT-NAMES, CTRL-ALERTS | Each row is open in the backlog without an owner decision |
 
 ## Record corrections and remaining work
