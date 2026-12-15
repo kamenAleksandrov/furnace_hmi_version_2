@@ -158,9 +158,6 @@ typedef enum {
     OPERATOR_ACTION_INCREMENT_DURATION,
     OPERATOR_ACTION_SET_DRAFT_HEATING,
     OPERATOR_ACTION_SET_DRAFT_HOLD,
-    OPERATOR_ACTION_SET_DRAFT_COOL,
-    OPERATOR_ACTION_SET_COOL_FASTEST,
-    OPERATOR_ACTION_SET_COOL_CONTROLLED,
     OPERATOR_ACTION_TOGGLE_FAVOURITE,
     OPERATOR_ACTION_SHOW_GRAPH_VIEW,
     OPERATOR_ACTION_SHOW_SPLIT_VIEW,
@@ -523,7 +520,6 @@ static void store_selected_stage_draft(furnace_hmi_operator_screens_t *explorer)
     explorer->staged_rates[index] = explorer->draft_rate_tenths_c_per_minute;
     explorer->staged_durations[index] = explorer->draft_duration_minutes;
     explorer->staged_kinds[index] = explorer->draft_stage_kind;
-    explorer->staged_cooling_rate_enabled[index] = explorer->draft_cooling_rate_enabled;
     explorer->staged_program = explorer->selected_program;
     explorer->staged_valid[index] = true;
 }
@@ -540,19 +536,16 @@ static void load_stage_draft(furnace_hmi_operator_screens_t *explorer, uint8_t i
         explorer->draft_rate_tenths_c_per_minute = explorer->staged_rates[index];
         explorer->draft_duration_minutes = explorer->staged_durations[index];
         explorer->draft_stage_kind = explorer->staged_kinds[index];
-        explorer->draft_cooling_rate_enabled = explorer->staged_cooling_rate_enabled[index];
     } else {
         explorer->draft_target_c = stage.target_c;
         explorer->draft_rate_tenths_c_per_minute = stage.delta_c_per_minute;
         explorer->draft_duration_minutes = stage.duration_minutes;
         explorer->draft_stage_kind = (uint8_t)fixture_stage_kind(&stage);
-        explorer->draft_cooling_rate_enabled = stage.delta_c_per_minute != 0;
     }
     /* Cooling is controller-owned and is never an authored stage. Normalize
      * legacy fixture/draft data before it reaches the editor. */
     if (explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_COOL) {
         explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
-        explorer->draft_cooling_rate_enabled = false;
         explorer->draft_rate_tenths_c_per_minute = 10;
     }
 }
@@ -689,7 +682,6 @@ typedef struct {
     int32_t rate;
     int32_t duration;
     uint8_t kind;
-    bool cooling_rate_enabled;
     bool valid;
     bool name_valid;
     char name[FURNACE_HMI_OPERATOR_NAME_CAPACITY];
@@ -702,7 +694,6 @@ static operator_stage_slot_t stage_slot_get(const furnace_hmi_operator_screens_t
     slot.rate = explorer->staged_rates[index];
     slot.duration = explorer->staged_durations[index];
     slot.kind = explorer->staged_kinds[index];
-    slot.cooling_rate_enabled = explorer->staged_cooling_rate_enabled[index];
     slot.valid = explorer->staged_valid[index];
     slot.name_valid = explorer->staged_name_valid[index];
     memcpy(slot.name, explorer->staged_names[index], sizeof(slot.name));
@@ -716,7 +707,6 @@ static void stage_slot_set(furnace_hmi_operator_screens_t *explorer, size_t inde
     explorer->staged_rates[index] = slot->rate;
     explorer->staged_durations[index] = slot->duration;
     explorer->staged_kinds[index] = slot->kind;
-    explorer->staged_cooling_rate_enabled[index] = slot->cooling_rate_enabled;
     explorer->staged_valid[index] = slot->valid;
     explorer->staged_name_valid[index] = slot->name_valid;
     memcpy(explorer->staged_names[index], slot->name, sizeof(slot->name));
@@ -728,7 +718,6 @@ static void stage_set_take(const furnace_hmi_operator_screens_t *explorer, furna
     memcpy(set->rates, explorer->staged_rates, sizeof(set->rates));
     memcpy(set->durations, explorer->staged_durations, sizeof(set->durations));
     memcpy(set->kinds, explorer->staged_kinds, sizeof(set->kinds));
-    memcpy(set->cooling_rate_enabled, explorer->staged_cooling_rate_enabled, sizeof(set->cooling_rate_enabled));
     memcpy(set->valid, explorer->staged_valid, sizeof(set->valid));
     memcpy(set->name_valid, explorer->staged_name_valid, sizeof(set->name_valid));
     memcpy(set->names, explorer->staged_names, sizeof(set->names));
@@ -743,7 +732,6 @@ static void stage_set_restore(furnace_hmi_operator_screens_t *explorer, const fu
     memcpy(explorer->staged_rates, set->rates, sizeof(set->rates));
     memcpy(explorer->staged_durations, set->durations, sizeof(set->durations));
     memcpy(explorer->staged_kinds, set->kinds, sizeof(set->kinds));
-    memcpy(explorer->staged_cooling_rate_enabled, set->cooling_rate_enabled, sizeof(set->cooling_rate_enabled));
     memcpy(explorer->staged_valid, set->valid, sizeof(set->valid));
     memcpy(explorer->staged_name_valid, set->name_valid, sizeof(set->name_valid));
     memcpy(explorer->staged_names, set->names, sizeof(set->names));
@@ -822,7 +810,6 @@ static void begin_stage_session(furnace_hmi_operator_screens_t *explorer, furnac
             explorer->staged_durations[index] = stage.duration_minutes;
             explorer->staged_kinds[index] = fixture_stage_kind(&stage) == OPERATOR_DRAFT_STAGE_HOLD
                 ? (uint8_t)OPERATOR_DRAFT_STAGE_HOLD : (uint8_t)OPERATOR_DRAFT_STAGE_HEATING;
-            explorer->staged_cooling_rate_enabled[index] = false;
             explorer->staged_valid[index] = true;
         }
     }
@@ -1039,7 +1026,6 @@ static void stage_shown_stage(furnace_hmi_operator_screens_t *explorer, size_t i
     explorer->staged_rates[index] = stage.delta_c_per_minute;
     explorer->staged_durations[index] = stage.duration_minutes;
     explorer->staged_kinds[index] = (uint8_t)fixture_stage_kind(&stage);
-    explorer->staged_cooling_rate_enabled[index] = false;
     explorer->staged_valid[index] = true;
 }
 
@@ -3649,8 +3635,7 @@ static void keyboard_apply_value(furnace_hmi_operator_screens_t *explorer)
         drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_RATE) {
-        explorer->draft_rate_tenths_c_per_minute = explorer->draft_stage_kind == OPERATOR_DRAFT_STAGE_COOL
-            ? -numeric_value : numeric_value;
+        explorer->draft_rate_tenths_c_per_minute = numeric_value;
         drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
     }
     else if (target == OPERATOR_KEYBOARD_TARGET_DRAFT_DURATION) {
@@ -14552,7 +14537,6 @@ static void apply_action(
                     : 10 > OPERATOR_RATE_MAX(explorer) ? OPERATOR_RATE_MAX(explorer) : 10;
                 explorer->draft_duration_minutes = OPERATOR_MINUTES_UNKNOWN; /* the controller's plan */
                 explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
-                explorer->draft_cooling_rate_enabled = false;
                 explorer->staged_name_valid[explorer->selected_stage] = false;
                 store_selected_stage_draft(explorer);
                 (void)furnace_hmi_operator_screens_navigate(
@@ -14578,7 +14562,6 @@ static void apply_action(
         explorer->draft_rate_tenths_c_per_minute = program_stage(explorer, 0U).delta_c_per_minute;
         explorer->draft_duration_minutes = program_stage(explorer, 0U).duration_minutes;
         explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_HEATING;
-        explorer->draft_cooling_rate_enabled = false;
         (void)furnace_hmi_operator_screens_navigate(explorer,
                                                     FURNACE_HMI_OPERATOR_PAGE_STAGE_EDITOR);
         break;
@@ -14769,25 +14752,6 @@ static void apply_action(
             explorer->draft_duration_minutes = 1; /* a Hold's duration is the operator's */
         }
         drop_fill(explorer); /* WI-A06: the operator's own value now (review D1) */
-        (void)rebuild_page(explorer);
-        break;
-    case OPERATOR_ACTION_SET_DRAFT_COOL:
-        explorer->draft_stage_kind = OPERATOR_DRAFT_STAGE_COOL;
-        explorer->draft_cooling_rate_enabled = false;
-        if (explorer->draft_rate_tenths_c_per_minute >= 0) {
-            explorer->draft_rate_tenths_c_per_minute = -10;
-        }
-        (void)rebuild_page(explorer);
-        break;
-    case OPERATOR_ACTION_SET_COOL_FASTEST:
-        explorer->draft_cooling_rate_enabled = false;
-        (void)rebuild_page(explorer);
-        break;
-    case OPERATOR_ACTION_SET_COOL_CONTROLLED:
-        explorer->draft_cooling_rate_enabled = true;
-        if (explorer->draft_rate_tenths_c_per_minute >= 0) {
-            explorer->draft_rate_tenths_c_per_minute = -10;
-        }
         (void)rebuild_page(explorer);
         break;
     case OPERATOR_ACTION_TOGGLE_FAVOURITE:
