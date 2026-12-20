@@ -21,6 +21,13 @@
 
 #include "controller_link.h"
 
+#if defined(HMI_TEST_LINK_CHECKPOINT)
+#if !defined(CONFIG_ZTEST) || !defined(CONFIG_ARCH_POSIX)
+#error "Link stall injection is restricted to native test builds"
+#endif
+void hmi_test_link_completed(void);
+#endif
+
 #define LINK_POLL_MS 5
 /* Below the GUI thread (main, priority 0): the link never preempts drawing. */
 #define LINK_PRIORITY K_PRIO_PREEMPT(2)
@@ -391,6 +398,10 @@ static void link_main(void *p1, void *p2, void *p3)
             traced_availability = o->availability;
             last_trace = now;
         }
+#if defined(HMI_TEST_LINK_CHECKPOINT)
+        /* SIMULATION ONLY. All publications completed, no lock held. */
+        hmi_test_link_completed();
+#endif
         k_msleep(LINK_POLL_MS);
     }
 }

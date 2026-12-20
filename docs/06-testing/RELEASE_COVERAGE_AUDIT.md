@@ -50,7 +50,7 @@ the full historical inventory.
 | Run reuse | REQ-FUN-012 | D06. First release, independent draft. WI-H14 pending. |
 | Service-period policy | REQ-FUN-016, PROTO-010 | D07. Reminder policy deferred. Existing service hours and controller restart scope unchanged. |
 | Light request | CTRL-LIGHT, documented Light workflow | D09. Deferred with door assessment to the team. |
-| HMI health supervision | REQ-NFR-008 | D08. First release, including reconnection without replay. WI-H15 pending. |
+| HMI health supervision | REQ-NFR-008 | D08. WI-H15 draft host progress and client restart tests added 2026-12-20. Product supervision and physical verification pending. |
 | Open backlog designs | HMI-BACKGROUND-COOLING, HMI-MANUAL-COOLING-TARGET, HMI-IDLE-INHIBIT, CTRL-COOLING, CTRL-SETPOINT, CTRL-EVENT-NAMES, CTRL-ALERTS | Each row is open in the backlog without an owner decision |
 
 ## Record corrections and remaining work

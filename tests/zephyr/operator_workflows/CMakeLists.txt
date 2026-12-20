@@ -21,6 +21,8 @@ set(FURNACE_HMI_WIRE_DIR "${FURNACE_HMI_ROOT}/app/hmi/protocol/wire")
 set(FURNACE_HMI_CHECKS_DIR "${FURNACE_HMI_ROOT}/tests/presentation/operator")
 file(GLOB FURNACE_HMI_FONT_SOURCES "${FURNACE_HMI_PRESENTATION_DIR}/fonts/generated/*.c")
 
+target_compile_definitions(app PRIVATE HMI_TEST_LINK_CHECKPOINT)
+
 target_sources(app PRIVATE
   src/main.c
   "${FURNACE_HMI_CHECKS_DIR}/src/screen_probe.c"

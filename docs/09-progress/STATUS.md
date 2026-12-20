@@ -1,5 +1,20 @@
 # Project status
 
+## WI-H15 · Isolated stall and client restart tests · 2026-12-20
+
+Branch test/h15-recovery on #57, paired with controller test/h15-reconnect above #128. SIMULATION ONLY. Owner D06 also confirmed exact revision reuse as a new independent program. Explain changed or missing source data and keep Manual read-only. The paired editor remains WI-H14.
+
+### Execution plan and scope
+
+REQ-NFR-008, ARCH-INV-011, ADR-0001, ADR-0005 and ADR-0020. Verify progress independently of traffic, then test fresh initialization and continuity of the controller run. The operator test owns fault injection. There is no new view, protocol, stored data or production watchdog behavior. Remove the test-only compile definition and checkpoint together to revert the link instrumentation. The controller remains the sole authority.
+
+- tests/zephyr/operator_workflows/{CMakeLists.txt,src/main.c} selects a native Ztest-only checkpoint in app/zephyr/src/controller_link.c after polling, command handling and publication, outside locks. The link can sleep there for injection. No product build enables the hook.
+- An independent timer reads completion bits for LVGL, GUI application work and the link owner. Omit each GUI subpass separately, block their shared thread, and hold the link owner. A healthy link thread with a disconnected peer continues to make progress while the displayed data goes stale. A stale view cannot authorize a command. The sample window and sleeps are fixtures only.
+- tests/client/controller_client_tests.c initializes the client again with unanswered Pause and Stop, keeping the controller session. Check new client identity, unavailable prior state, incomplete then complete snapshot, no old commands through two retry intervals. Contrast a pending live Stop retry under its original ID, which remains intentional.
+- Initial paired run without link instrumentation reported completion mask 3 instead of 7. After wiring the hook, operator workflows passed 11/11. Scripted native_sim client suite passed. Reproduce via the paired instructions in docs/05-platform/DEVELOPER_RUNBOOK.md. See the draft for the clean revision pairing. Coverage recorded in docs/06-testing/{TRACEABILITY,RELEASE_COVERAGE_AUDIT}.md and D06 in docs/00-project/REQUIREMENTS.md.
+
+The timer observes the test harness. The GUI pass and LVGL timer share one thread. Separately omitted calls test attribution, not scheduling isolation. A boot-time client reinitialization does not power-cycle the HMI. Production work still needs a supervisor independent of the monitored contexts, measured deadlines, startup and reset-loop behavior, fresh-state gating and controlled target reset evidence. Neither loss of peer traffic nor HMI watchdog recovery should issue furnace commands.
+
 ## WI-I06 D03 · host results · 15 December 2026
 
 Branch feat/i06-support above #56. Pair with firmware 820c325 above #119.
