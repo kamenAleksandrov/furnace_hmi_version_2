@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
 #include <nsi_host_trampolines.h>
@@ -80,11 +81,49 @@ NATIVE_TASK(add_options, PRE_BOOT_1, 1);
 
 /* ---- The GUI context ---- */
 
+/* WI-H15. SIMULATION ONLY. An independent one-shot timer consumes the
+ * completion reports for one test window. No product timeout or reset.
+ */
+#define GUI_DONE BIT(0)
+#define APP_DONE BIT(1)
+#define LINK_DONE BIT(2)
+#define ALL_DONE (GUI_DONE | APP_DONE | LINK_DONE)
+static atomic_t completed;
+static atomic_t observed;
+static atomic_t hold_link;
+static atomic_t link_held;
+static uint32_t omit;
+
+static void inspect_window(struct k_timer *timer)
+{
+    ARG_UNUSED(timer);
+    atomic_set(&observed, atomic_set(&completed, 0));
+}
+
+K_TIMER_DEFINE(progress_timer, inspect_window, NULL);
+
+/* Called only by the paired test build, outside all mailbox locks. */
+void hmi_test_link_completed(void)
+{
+    atomic_or(&completed, LINK_DONE);
+    while (atomic_get(&hold_link)) {
+        atomic_set(&link_held, 1);
+        k_msleep(PASS_MS);
+    }
+    atomic_set(&link_held, 0);
+}
+
 /* One pass of the application's GUI context, then a short sleep. */
 static void pump(void)
 {
-    furnace_hmi_gui_host_pass(&host, k_uptime_get_32());
-    (void)lv_timer_handler();
+    if (!(omit & APP_DONE)) {
+        furnace_hmi_gui_host_pass(&host, k_uptime_get_32());
+        atomic_or(&completed, APP_DONE);
+    }
+    if (!(omit & GUI_DONE)) {
+        (void)lv_timer_handler();
+        atomic_or(&completed, GUI_DONE);
+    }
     k_msleep(PASS_MS);
 }
 
@@ -1115,6 +1154,62 @@ static bool link_back(void)
            furnace_hmi_probe_enabled(manual(SCREENS.manual_stop_button));
 }
 
+static void check_window(uint32_t missing)
+{
+    omit = missing & (GUI_DONE | APP_DONE);
+    atomic_set(&observed, -1);
+    atomic_set(&completed, 0);
+    k_timer_start(&progress_timer, K_MSEC(300), K_NO_WAIT);
+    if (missing == (GUI_DONE | APP_DONE)) {
+        k_msleep(400); /* Neither half of the GUI thread runs. */
+    } else {
+        pump_for(400U);
+    }
+    omit = 0U;
+    if ((uint32_t)atomic_get(&observed) != (ALL_DONE & ~missing)) {
+        atomic_set(&hold_link, 0);
+    }
+    zassert_equal(atomic_get(&observed), ALL_DONE & ~missing,
+                  "missing mask %u, completed %ld", missing, (long)atomic_get(&observed));
+}
+
+/* REQ-NFR-008, ARCH-INV-011. Exercise the real contexts separately.
+ * Omission of a subpass isolates it. A blocked GUI thread loses both.
+ */
+ZTEST(operator_workflows, test_5b_hmi_progress_during_manual)
+{
+    manual_start();
+    const uint32_t sessions = OBS.controller_session_changes;
+    const uint32_t initial = OBS.status_sequence;
+
+    check_window(0U);
+    check_window(GUI_DONE);
+    check_window(APP_DONE);
+    check_window(GUI_DONE | APP_DONE);
+    check_window(0U);
+    zassert_true(same_manual_running());
+    zassert_true(OBS.status_sequence > initial);
+
+    atomic_set(&hold_link, 1);
+    const int64_t end = k_uptime_get() + 2000;
+    while (!atomic_get(&link_held) && k_uptime_get() < end) {
+        pump();
+    }
+    const bool held = atomic_get(&link_held);
+    check_window(LINK_DONE);
+    const bool stale = wait_for(link_lost_shown, 2000U);
+    atomic_set(&hold_link, 0);
+    zassert_true(held, "link checkpoint never reached");
+    zassert_true(stale && host.watchdog_stale, "stalled owner left current controls");
+    zassert_true(wait_for(link_back, WAIT_MS), "no current Manual run after link stall");
+    check_window(0U);
+    zassert_equal(OBS.controller_session_changes, sessions);
+    zassert_true(same_manual_running());
+    printk("workflow: WI-H15 independent checkpoints, recovered Manual run %u\n", expected_run);
+    close_alert();
+    manual_stop_and_exit();
+}
+
 ZTEST(operator_workflows, test_6_link_loss_and_reconnection)
 {
     uint32_t sessions;
@@ -1125,6 +1220,7 @@ ZTEST(operator_workflows, test_6_link_loss_and_reconnection)
     zassert_true(wait_for(link_lost_shown, WAIT_MS),
                  "the lost link is not shown: availability %u", OBS.availability);
     /* The link stays lost for 5 s, longer than the controller's 3 s link silence. */
+    check_window(0U); /* Healthy owners can still have a disconnected peer. */
     pump_for(5000U);
     zassert_true(link_lost_shown(), "the lost link is not shown throughout");
     channel(relay_fd, "release");

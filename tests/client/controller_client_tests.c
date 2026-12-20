@@ -1699,6 +1699,57 @@ static void stop_survives_a_reconnect(void)
     end();
 }
 
+/* WI-H15, REQ-NFR-008. Cold HMI initialization, not a live link retry.
+ * Retain the controller session and the transport, with both result slots
+ * unanswered. Capture every message emitted by the restarted client.
+ */
+static void hmi_restart_discards_pending_commands(void)
+{
+    const furnace_hmi_controller_client_config_t config = {
+        .port = furnace_hmi_loopback_port_a(&fx.link),
+        .new_client_session_id = issue_client_id,
+        .id_context = &fx,
+    };
+    size_t mark;
+
+    begin_commands("HMI restart with unanswered Pause and Stop");
+    (void)submit(FURNACE_HMI_COMMAND_PAUSE, 1U);
+    (void)submit(FURNACE_HMI_COMMAND_STOP, 2U);
+    EXPECT(obs()->command.state == FURNACE_HMI_COMMAND_PENDING &&
+               obs()->stop.state == FURNACE_HMI_COMMAND_PENDING, "both pending before restart");
+    EXPECT(sent_since(0U, FURNACE_WIRE_MSG_RUN_PAUSE) == 1U &&
+               sent_since(0U, FURNACE_WIRE_MSG_RUN_STOP) == 1U, "requests left the HMI");
+    mark = fx.sent_count;
+    fx.commands_allowed = false;
+    furnace_hmi_controller_client_init(&fx.client, &config, fx.now);
+    advance(0U);
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_HELLO) == 1U &&
+               fx.last_hello.client_session_id != FIRST_CLIENT_ID &&
+               fx.last_hello.client_session_id != 0U, "fresh client identity");
+    EXPECT(!obs()->status_valid && obs()->availability == FURNACE_HMI_STATE_AVAILABILITY_UNAVAILABLE,
+           "old observations discarded");
+    send_hello_ack(HELLO_OK, SESSION_A);
+    send_capabilities(0U, SESSION_A);
+    send_status(50U, 890, FURNACE_HMI_CONTROLLER_MEASURED_VALID, SESSION_A);
+    advance(10U);
+    EXPECT(obs()->availability != FURNACE_HMI_STATE_AVAILABILITY_CURRENT,
+           "a status alone cannot complete recovery");
+    send_fault_list(0U, 50U, 0U, 0U, 0U);
+    send_snapshot_settings(230);
+    send_snapshot_end(0U, 50U, 3U, 5U);
+    advance(10U);
+    EXPECT(obs()->availability == FURNACE_HMI_STATE_AVAILABILITY_CURRENT &&
+               obs()->temperature_decicelsius == 890 && obs()->fault_count == 0U,
+           "rebuilt the new view without prior events");
+    status_sequence = 50U;
+    keep_current(2U * FURNACE_HMI_CLIENT_COMMAND_RETRY_MS + 100U);
+    EXPECT(obs()->command.state == FURNACE_HMI_COMMAND_IDLE &&
+               obs()->stop.state == FURNACE_HMI_COMMAND_IDLE, "no pending intent recovered");
+    EXPECT(sent_since(mark, FURNACE_WIRE_MSG_RUN_PAUSE) == 0U &&
+               sent_since(mark, FURNACE_WIRE_MSG_RUN_STOP) == 0U, "no replay after restart");
+    end();
+}
+
 static void session_change_unresolves_both(void)
 {
     begin_commands("session change unresolves both");
@@ -4890,6 +4941,7 @@ int controller_client_tests_run(void)
     link_lost_ends_an_ordinary_command();
     list_revision_refresh();
     stop_survives_a_reconnect();
+    hmi_restart_discards_pending_commands();
     session_change_unresolves_both();
     stop_unresolved_by_the_controller();
     stop_gives_up_after_its_attempts();
