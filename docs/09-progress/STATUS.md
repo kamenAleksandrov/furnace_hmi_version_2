@@ -1,5 +1,21 @@
 # Project status
 
+## WI-H14 · Independent drafts from history · 2026-12-21
+
+### Execution plan
+
+REQ-FUN-012, D06. Check exact source identity and revision at display and tap, open a separate new-program draft, and exercise Cancel and Save. Check unavailable and Manual runs in LVGL and the browser. Reuse normal library validation and controller save authority. No trace reconstruction, storage, wire or Start changes. Reverting the paired presentation changes removes the action.
+
+### Implementation and evidence
+
+feat/h14-drafts on #58, paired with firmware docs/h14-drafts on #129. SIMULATION ONLY.
+
+- app/hmi/presentation/operator/{include/furnace_hmi/operator_screens.h,src/operator_screens.c}, simulator/ui_lab/src/operator_fixtures.c and docs/images/theme/hmi-web-demo.html resolve the selected run against a current, editable program. An ended run has an outcome even during cooling. The editor takes only authored stages and starts with its normal new name. Back discards an untouched copy. Changes use the ordinary discard prompt. Only explicit Save submits creation. No changes to permissions, warnings, execution, storage, Start or wire 0.20.
+- app/hmi/presentation/strings/{catalogue/en.json,generated/ui_strings_catalogue.c,include/furnace_hmi/ui_string_ids.h} supplies the action and history-only explanations. docs/06-testing/TRACEABILITY.md maps REQ-FUN-012.
+- tests/presentation/operator/src/operator_content_checks.c and tools/hmi_web_demo_p1_smoke.cjs failed first on the missing explanation and action. The 800×480 geometry check caught a clipped Closed label. Placing the action above the chart restored the facts column. tests/zephyr/operator_workflows/src/main.c first exposed the difference between ended and closed. A complete record can be read during final cooling. The paired test checks the independent ID and unchanged original after Stop.
+- CMake MSVC Debug host-msvc-desktop-debug CTest 19/19, host-msvc-ui-lab-debug, host-msvc-ui-lab-800x640-debug and host-msvc-ui-lab-1024x600-debug 18/18 each. Inspected native trace and stage captures. Node tools/hmi_web_demo_p1_smoke.cjs and tools/hmi_web_demo_workflows.cjs passed, including themes, pseudo language and Cyrillic. Python tools/build_strings.py --check, build_theme.py --check, check_theme_language.py and sync_controller_wire.py --check and --against passed. Paired native_sim tools/controller_workflow_check.py --suite operator 11/11, no skips. Source ID 3 revision 1 retained, new ID 5, all four authored stages matched. No execution started by the copy.
+- Outstanding review covers actual resistive touch, target memory and deployment. Archived revisions and Manual conversion remain outside D06. No new board dependency.
+
 ## WI-H15 · Isolated stall and client restart tests · 2026-12-20
 
 Branch test/h15-recovery on #57, paired with controller test/h15-reconnect above #128. SIMULATION ONLY. Owner D06 also confirmed exact revision reuse as a new independent program. Explain changed or missing source data and keep Manual read-only. The paired editor remains WI-H14.

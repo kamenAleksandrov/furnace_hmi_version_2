@@ -542,11 +542,30 @@ withDemoPage({profile: 'p1-browser-profile-durable', debugPort: 9241}, async ({e
     assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .run-fact")].map(e => e.textContent).join("|")'), '29 Nov 2026 14:00|Completed|4 h 00 min|3 h 50 min|10 min|25.0 °C|Closed');
     assert.strictEqual(await evaluate('document.querySelectorAll("#content .run-chart polyline").length + "|" + document.querySelector("#content .run-trace small").textContent'), '3|Temperature, °C · one point every 6 min');
     await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Stages").click()');
-    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .log-row")].map(r => r.textContent).join("|")'), '1 · Heating to 120.0 °CCompleted · 1 h 20 min · largest deviation 0.8 °C|2 · Hold at 120.0 °CCompleted · 1 h 20 min · largest deviation 1.1 °C|3 · Heating to 150.0 °CCompleted · 1 h 20 min · largest deviation 1.4 °C');
+    assert.strictEqual(await evaluate('[...document.querySelectorAll("#content .log-row")].map(r => r.textContent).join("|")'), '1 · Heating to 40.0 °CCompleted · 1 h 00 min · largest deviation 0.8 °C|2 · Hold at 40.0 °CCompleted · 1 h 00 min · largest deviation 1.1 °C|3 · Heating to 60.0 °CCompleted · 1 h 00 min · largest deviation 1.4 °C|4 · Hold at 60.0 °CCompleted · 1 h 00 min · largest deviation 1.7 °C');
     await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Back").click()');
     assert.strictEqual(await evaluate('programRoute + "|" + document.querySelectorAll("#content .log-row").length'), 'runs|3');
     await evaluate('[...document.querySelectorAll(".program-toolbar button")].find(b => b.textContent === "Back").click()');
     assert.strictEqual(await evaluate('programRoute'), 'library');
+    // Verifies: REQ-FUN-012. A historical program creates a separate draft, never a run.
+    await evaluate('openRunRecord(0)');
+    assert.strictEqual(await evaluate('!![...document.querySelectorAll("#content button")].find(b=>b.textContent==="Use as new program")'),true);
+    await evaluate('[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Use as new program").click()');
+    assert.strictEqual(await evaluate('programEditor.id===null && JSON.stringify(programEditor.stages)===JSON.stringify(programCatalogue[0].stages)'),true);
+    assert.strictEqual(await evaluate('programEditor.stages[0].target=45;cancelProgramEditor();programCatalogue[0].stages[0].target===40 && !demoRun'),true);
+    await evaluate('openRunRecord(0);programCatalogue[0].revision++;[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Use as new program").click()');
+    assert.strictEqual(await evaluate('!programEditor && document.querySelector("#content").innerText.includes("This program version is unavailable.")'),true);
+    await evaluate('programCatalogue[0].revision--;openRunRecord(0);[...document.querySelectorAll("#content button")].find(b=>b.textContent==="Use as new program").click();programEditor.name="Copied cure";programEditor.stages[1].minutes=110;render();saveProgramEditor()');
+    await waitFor('!controller.pending && mainPage==="programs" && document.getElementById("message").open');
+    assert.strictEqual(await evaluate('selectedProgram!==0 && programCatalogue[selectedProgram].name==="Copied cure" && programCatalogue[selectedProgram].stages[1].minutes===110 && programCatalogue[0].stages[1].minutes===120 && !demoRun'),true);
+    await evaluate('document.getElementById("message").close();removeProgram(selectedProgram);selectedProgram=0');
+    for(const index of [1,2]){
+      await evaluate('openRunRecord('+index+')');
+      assert.strictEqual(await evaluate('document.querySelector("#content .run-trace small").textContent'),
+        index===1?'Manual sessions have no saved program.':'This program version is unavailable.');
+      assert.strictEqual(await evaluate('document.querySelector("#content").innerText.includes("Use as new program")'),false);
+    }
+    await evaluate('programRoute="library";render()');
     // Settings > Programs (M21-7d, as the LVGL screens): the planning reference (5.0-40.0 C in 0.1 C steps) is changed through
     // its keypad while no program or Manual session runs; the controller refuses a value outside its range and keeps the value
     // in effect. The allowed range and the measured start are information. Ramps start from the reference (23 C, whole degrees).
