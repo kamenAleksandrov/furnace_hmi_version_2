@@ -4498,6 +4498,8 @@ static void run_records_fixture(void)
     fixture_run_records.count = 2U;
     furnace_hmi_controller_run_summary_t *a = &fixture_run_records.summaries[0];
     a->sequence = 7U;
+    a->program_id = 42U;
+    a->program_revision = 1U;
     a->state = FURNACE_HMI_RUN_RECORD_CLOSED;
     a->session_kind = 1U;
     (void)snprintf(a->program_name, sizeof(a->program_name), "%s", "Cure A");
@@ -4591,6 +4593,86 @@ static int run_history_controller_checks(const char **failure)
         !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGE_ABANDONED)) {
         return failed(failure, "The opened run does not show its stages and their results.", 1306);
     }
+    /* Verifies: REQ-FUN-012 (WI-H14). Same name cannot substitute for the recorded revision. */
+    const char *reuse = "Use as new program";
+    library_program(0U, 9U, "Cure A", 2U);
+    library_program(1U, 42U, "Cure A", 2U);
+    library.programs[1].revision = 2U;
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 2U, false) ||
+        furnace_hmi_probe_button_with_text(screens.root, reuse) != NULL ||
+        !furnace_hmi_probe_tree_contains(screens.root, "This program version is unavailable.")) {
+        return failed(failure, "A changed source is not explained.", 1322);
+    }
+    library.programs[1].revision = 1U;
+    library.programs[1].stages[0].target_c = 120;
+    library.programs[1].stages[1].target_c = 120;
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 2U, false) ||
+        furnace_hmi_probe_button_with_text(screens.root, reuse) == NULL) {
+        return failed(failure, "Exact revision unavailable.", 1323);
+    }
+    fixture_run_record.stage_count = 1U;
+    if (!give_run_records() || page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_REUSE)) {
+        return failed(failure, "Incomplete stages allowed reuse.", 1334);
+    }
+    fixture_run_record.stage_count = 2U;
+    if (!give_run_records()) {
+        return failed(failure, "Complete record did not refresh.", 1335);
+    }
+    screens.programs[1].inexact = true;
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, reuse));
+    if (screens.program_editor_active || !give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 2U, false)) {
+        return failed(failure, "Tap did not recheck representability.", 1324);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, reuse));
+    if (!screens.program_editor_new || screens.staged_stage_count != 2U || screens.editor_base.id != 0U ||
+        screens.editor_base.revision != 0U || screens.editor_base.curing_estimate_s != 0U ||
+        memcmp(screens.editor_base.stages, library.programs[1].stages, sizeof(screens.editor_base.stages)) != 0 ||
+        !give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        screens.editor_base.stages[0].target_c != 120 || screens.request.kind != FURNACE_HMI_OPERATOR_REQUEST_NONE) {
+        return failed(failure, "The new draft is not independent.", 1325);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_BACK)));
+    if (screens.program_editor_active || screens.request.kind != FURNACE_HMI_OPERATOR_REQUEST_NONE ||
+        !show(FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD)) {
+        return failed(failure, "Cancel did not discard the draft.", 1326);
+    }
+    /* A moved source remains usable. A refresh, interrupted read or damaged entry does not. */
+    library.programs[0] = library.programs[1];
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, true) ||
+        furnace_hmi_probe_button_with_text(screens.root, reuse) != NULL) {
+        return failed(failure, "A refreshing library offered a historical draft.", 1327);
+    }
+    library.programs[0].damaged = true;
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        furnace_hmi_probe_button_with_text(screens.root, reuse) != NULL) {
+        return failed(failure, "A damaged program was offered.", 1328);
+    }
+    library.programs[0].damaged = false;
+    fixture_run_record.interrupted = true;
+    if (!give_library(FURNACE_HMI_OPERATOR_LIBRARY_CURRENT, 1U, false) ||
+        furnace_hmi_probe_button_with_text(screens.root, reuse) != NULL) {
+        return failed(failure, "An interrupted read was offered.", 1329);
+    }
+    fixture_run_record.interrupted = false;
+    if (!give_run_records() || furnace_hmi_probe_button_with_text(screens.root, reuse) == NULL) {
+        return failed(failure, "The moved source was lost.", 1330);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, reuse));
+    furnace_hmi_operator_request_t request;
+    if (!answer_checks() || !no_request()) {
+        return failed(failure, "Opening a copy submitted a command.", 1331);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_button_with_text(screens.root, furnace_hmi_ui_string(FURNACE_HMI_UI_STRING_UI_LAB_SAVE_PROGRAM)));
+    if (!next_request(FURNACE_HMI_OPERATOR_REQUEST_PROGRAM_SAVE, 91U, &request) ||
+        request.program_id != 0U || request.program_revision != 0U || request.program.stage_count != 2U ||
+        request.program.stages[0].target_c != 120 || request.program.stages[1].minutes != 10 ||
+        !library_answer(91U, FURNACE_HMI_FEEDBACK_ACCEPTED, 0U)) {
+        return failed(failure, "Save did not submit an independent program.", 1332);
+    }
+    furnace_hmi_probe_click(furnace_hmi_probe_first_button(screens.modal));
+    if (!show(FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD)) {
+        return failed(failure, "Cannot return to the record.", 1333);
+    }
     fixture_run_record.state = FURNACE_HMI_RUN_READ_NOT_FOUND;
     if (!give_run_records() || !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_NOT_FOUND)) {
         return failed(failure, "A run no longer stored is not said to be gone.", 1307);
@@ -4632,6 +4714,8 @@ static int run_history_lab_checks(const char **failure)
     furnace_hmi_probe_click(furnace_hmi_probe_card_with_text(screens.root, "Manual session · Stopped by the operator · 4 h 00 min"));
     if (screens.page != FURNACE_HMI_OPERATOR_PAGE_RUN_RECORD ||
         furnace_hmi_operator_screens_take_run_record_open(&screens, &sequence) ||
+        page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_REUSE) ||
+        !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_MANUAL_ONLY) ||
         !page_says(FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE_LEGEND)) {
         return failed(failure, "The labs' controller does not open a run.", 1321);
     }
@@ -4642,6 +4726,7 @@ int furnace_hmi_operator_run_history_check(lv_display_t *display, const char **f
 {
     lv_display_set_resolution(display, 800, 480);
     (void)memset(&content, 0, sizeof(content)); /* a controller */
+    reported_limits();
     furnace_hmi_dashboard_state_initialize(&state);
     ready_status();
     if (!furnace_hmi_operator_screens_create(&screens, lv_screen_active(), &state, &content)) {

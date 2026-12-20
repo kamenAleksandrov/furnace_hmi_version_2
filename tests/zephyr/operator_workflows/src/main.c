@@ -793,6 +793,77 @@ ZTEST(operator_workflows, test_1b_hot_start_into_hold)
     tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RETURN_HOME), "Return Home");
 }
 
+static bool run_listed(void)
+{
+    return host.run_records.state == FURNACE_HMI_RUN_READ_DONE && host.run_records.count > 0U;
+}
+
+static bool record_read(void)
+{
+    return host.run_record.state == FURNACE_HMI_RUN_READ_DONE && !host.run_record.reading;
+}
+
+static bool copy_listed(void)
+{
+    return host.library.state == FURNACE_HMI_LIBRARY_CURRENT && !host.library.updating &&
+           program_named(text(FURNACE_HMI_UI_STRING_UI_LAB_NEW_PROGRAM_NAME)) != NULL;
+}
+
+/* Verifies: REQ-FUN-012. Reuse the stopped program through the real history and library clients. */
+static void copy_stopped_program(void)
+{
+    const furnace_hmi_controller_program_t *source = program_named(post_cure);
+    char row[128];
+
+    zassert_not_null(source);
+    const uint32_t id = source->program_id;
+    const uint32_t revision = source->program_revision;
+    const uint8_t count = source->stage_count;
+
+    go_to(FURNACE_HMI_OPERATOR_PAGE_PROGRAMS);
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RUN_HISTORY), "History");
+    zassert_true(wait_for(run_listed, WAIT_MS), "no history");
+    (void)snprintf(row, sizeof(row), text(FURNACE_HMI_UI_STRING_UI_LAB_RUN_ROW_FORMAT),
+                   post_cure, text(FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME_STOPPED), "0 min");
+    tap(furnace_hmi_probe_card_with_text(SCREENS.content, row), "stopped run");
+    zassert_true(wait_for(record_read, WAIT_MS), "no run details");
+    zassert_equal(host.run_record.summary.program_id, id);
+    zassert_equal(host.run_record.summary.program_revision, revision);
+    printk("workflow: source %u revision %u state %u stages %u/%u\n", id, revision,
+           host.run_record.summary.state, host.run_record.stage_count, count);
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_RUN_REUSE), "Use as new program");
+    zassert_true(SCREENS.program_editor_new);
+    zassert_equal(SCREENS.staged_stage_count, count);
+    zassert_false(OBS.execution_active);
+    tap(page_button(FURNACE_HMI_UI_STRING_UI_LAB_SAVE_PROGRAM), "Save copy");
+    save_answered();
+    zassert_true(wait_for(copy_listed, WAIT_MS), "no independent copy");
+
+    const furnace_hmi_controller_program_t *copy = program_named(text(FURNACE_HMI_UI_STRING_UI_LAB_NEW_PROGRAM_NAME));
+
+    source = program_named(post_cure);
+    zassert_not_null(source);
+    zassert_equal(source->program_id, id);
+    zassert_equal(source->program_revision, revision);
+    zassert_not_equal(copy->program_id, id);
+    zassert_not_equal(copy->program_id, 0U);
+    zassert_equal(copy->stage_count, count);
+    for (uint8_t i = 0U; i < count; ++i) {
+        const furnace_hmi_controller_stage_t *a = &source->stages[i];
+        const furnace_hmi_controller_stage_t *b = &copy->stages[i];
+
+        zassert_equal(a->kind, b->kind);
+        if (a->kind == FURNACE_HMI_CONTROLLER_STAGE_HEATING) {
+            zassert_equal(a->target_decicelsius, b->target_decicelsius);
+            zassert_equal(a->rate_decicelsius_per_min, b->rate_decicelsius_per_min);
+        } else {
+            zassert_equal(a->duration_minutes, b->duration_minutes);
+        }
+    }
+    zassert_false(OBS.execution_active);
+    printk("workflow: independent copy %u, original %u revision %u\n", copy->program_id, id, revision);
+}
+
 ZTEST(operator_workflows, test_2_hot_start_pause_resume_stop)
 {
     char skipped[48];
@@ -877,6 +948,7 @@ ZTEST(operator_workflows, test_2_hot_start_pause_resume_stop)
     zassert_equal(SCREENS.page, FURNACE_HMI_OPERATOR_PAGE_HOME, "Return Home does not show Home");
     zassert_equal(OBS.cooling, COOLING_ACTIVE, "Return Home ended the cooling");
     scenario("offset 0");
+    copy_stopped_program();
 }
 
 /* ---- W9 Manual ---- */

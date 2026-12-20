@@ -6,7 +6,7 @@
 
 #include "ui_strings_internal.h"
 
-/* en: 1447 of 1447 strings; missing entries are NULL and fall back to English. */
+/* en: 1450 of 1450 strings; missing entries are NULL and fall back to English. */
 static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_APPLICATION_TITLE] = "Furnace HMI V2",
     [FURNACE_HMI_UI_STRING_FOUNDATION_VIEW_TITLE] = "Furnace HMI V2 - desktop foundation",
@@ -1421,6 +1421,9 @@ static const char *const strings_en[FURNACE_HMI_UI_STRING_COUNT] = {
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_RECORD_INTERRUPTED] = "Connection lost: the record may be incomplete.",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_TRACE] = "Trace",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_STAGES] = "Stages",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RUN_REUSE] = "Use as new program",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RUN_NO_SOURCE] = "This program version is unavailable.",
+    [FURNACE_HMI_UI_STRING_UI_LAB_RUN_MANUAL_ONLY] = "Manual sessions have no saved program.",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_STARTED] = "Started",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_OUTCOME] = "Outcome",
     [FURNACE_HMI_UI_STRING_UI_LAB_RUN_ELAPSED] = "Duration",

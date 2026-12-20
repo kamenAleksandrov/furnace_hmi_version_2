@@ -144,7 +144,7 @@ typedef struct {
     uint16_t name_string;
     uint8_t stage_count;
     furnace_hmi_operator_program_stage_t stages[FURNACE_HMI_OPERATOR_MAX_STAGES];
-    /* The controller's program: its ID and revision (0 for the UI lab's programs). */
+    /* The controller's program: its ID and revision (also simulated for delivered lab programs). */
     uint32_t id;
     uint32_t revision;
     /* The controller could not read it: listed, never opened, started or edited. */

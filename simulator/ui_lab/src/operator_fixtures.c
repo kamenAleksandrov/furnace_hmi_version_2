@@ -207,6 +207,8 @@ void furnace_hmi_operator_fixture_content(
     for (size_t index = 0U; index < OPERATOR_LIBRARY_PROGRAM_COUNT; ++index) {
         furnace_hmi_operator_program_t *program = &content->programs[index];
         program->present = true;
+        program->id = (uint32_t)index + 1U;
+        program->revision = 1U;
         program->library = true;
         program->name_string = (uint16_t)library_programs[index].name;
         program->stage_count = library_programs[index].stage_count;
