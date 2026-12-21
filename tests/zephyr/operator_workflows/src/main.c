@@ -1113,10 +1113,8 @@ static bool repeat_covered(void)
     return false;
 }
 
-ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
+static void exercise_covered_repeats(void)
 {
-    char shown[96];
-
     manual_start();
     scenario("offset -300");
     zassert_true(wait_for(decision_shown, 2U * WAIT_MS), "no decision panel: state %u", OBS.run_state);
@@ -1131,6 +1129,13 @@ ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
                      "repeat %u was not released by the cover: state %u, covered %u, decision %u", repeat,
                      OBS.run_state, OBS.covered_repeats, (unsigned int)SCREENS.decision_open);
     }
+}
+
+ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
+{
+    char shown[96];
+
+    exercise_covered_repeats();
     /* The Faults dialog counts the repeats the cover released. */
     close_alert();
     tap(faults_button(), "Faults");
@@ -1150,6 +1155,83 @@ ZTEST(operator_workflows, test_4b_quality_recurrence_under_cover)
     zassert_true(wait_for(continued, WAIT_MS), "the session does not continue: state %u", OBS.run_state);
     scenario("offset 0");
     manual_stop_and_exit();
+    answer_faults(0U, 0U);
+}
+
+static bool refresh_pending(void)
+{
+    if (!OBS.faults_valid || !OBS.faults_outdated || OBS.snapshot_request != FURNACE_HMI_REQUEST_PENDING ||
+        OBS.link != FURNACE_HMI_LINK_CONNECTED || OBS.availability != FURNACE_HMI_STATE_AVAILABILITY_CURRENT) {
+        return false;
+    }
+    /* The clear is in the incomplete pages. Keep the last complete entry until the end arrives. */
+    for (uint32_t i = 0U; i < OBS.fault_count; i++) {
+        const furnace_hmi_controller_fault_t *f = &OBS.faults[i];
+
+        if (f->fault_id == 10U) {
+            return f->condition_active && f->covered_repeats == COVER_REPEATS;
+        }
+    }
+    return false;
+}
+
+static bool list_recovered(void)
+{
+    if (!OBS.faults_valid || OBS.faults_outdated || OBS.snapshot_request != FURNACE_HMI_REQUEST_COMPLETED ||
+        OBS.execution_active || OBS.heating_requested || !connected_and_qualified()) {
+        return false;
+    }
+    for (uint32_t i = 0U; i < OBS.fault_count; i++) {
+        if (OBS.faults[i].fault_id == 10U && OBS.faults[i].condition_active) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* SIMULATION ONLY. Verifies: TEST-003, TEST-006, REQ-NFR-002, REQ-FUN-027.
+ * Make the refresh incomplete through a retry and Stop. No release to help Stop. */
+ZTEST(operator_workflows, test_4c_stop_during_fault_refresh_loss)
+{
+    channel(relay_fd, "pace");
+    exercise_covered_repeats();
+    close_alert();
+    channel(relay_fd, "lose-end");
+    scenario("offset 0");
+    zassert_true(wait_for(refresh_pending, WAIT_MS), "no pending refresh after clear");
+    const uint32_t first = OBS.snapshot_request_id;
+    const int64_t deadline = k_uptime_get() + WAIT_MS;
+
+    while (OBS.snapshot_request_id == first) {
+        zassert_true(refresh_pending() && same_manual_running(), "incomplete refresh treated as current");
+        zassert_true(k_uptime_get() < deadline, "no retry while snapshot endings lost");
+        pump();
+    }
+    zassert_true(refresh_pending() && same_manual_running(), "no pending retry");
+    channel(relay_fd, "check-loss");
+    const uint32_t previous = OBS.stop.submission;
+    const int64_t start = k_uptime_get();
+
+    tap(manual(SCREENS.manual_stop_button), "Manual Stop during fault refresh");
+    zassert_true(SCREENS.stop_submission != 0U && SCREENS.stop_submission != previous &&
+                 SCREENS.stop_awaiting && !furnace_hmi_probe_enabled(manual(SCREENS.manual_stop_button)),
+                 "no fresh local Stop feedback");
+    zassert_true(wait_for(stop_answered, WAIT_MS), "no matching Stop acceptance");
+    const int64_t accepted = k_uptime_get() - start;
+
+    zassert_true(wait_for(manual_cooling_shown, WAIT_MS), "cooling missing during snapshot loss");
+    zassert_true(refresh_pending() && !OBS.heating_requested, "stale list or stopped state lost");
+    printk("workflow: paced Stop accepted %lld ms, cooling observed by %lld ms, refresh still pending\n",
+           (long long)accepted, (long long)(k_uptime_get() - start));
+    const uint32_t incomplete = OBS.snapshot_request_id;
+
+    channel(relay_fd, "recover");
+    zassert_true(wait_for(list_recovered, WAIT_MS), "list did not recover while paced");
+    zassert_not_equal(OBS.snapshot_request_id, incomplete, "no fresh snapshot after loss");
+    printk("workflow: fault refresh recovered on request %u after %u and %u\n",
+           OBS.snapshot_request_id, first, incomplete);
+    channel(relay_fd, "release");
+    manual_exit_after_stop();
     answer_faults(0U, 0U);
 }
 

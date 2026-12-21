@@ -11,7 +11,8 @@ its scenario channel, firmware PR #53). The HMI side is one of two suites:
 - ``operator``: ``tests/zephyr/operator_workflows`` (M21-8), which taps the HMI's own
   screens. Its link runs through a relay here, which holds the bytes on the suite's
   request (``--relay_port``: lines ``hold`` and ``release``, each answered ``ok``), so
-  the link can be lost and come back while both programs run.
+  the link can be lost and come back while both programs run. WI-H07 adds pace,
+  lose-end, check-loss and recover on the same simulation-only control port.
 
 Its temperatures and faults are the controller's simulation, never furnace measurements.
 
@@ -31,6 +32,11 @@ import sys
 import threading
 import time
 import tty
+
+if __package__:
+    from .controller_link_demo import FrameTap
+else:
+    from controller_link_demo import FrameTap
 
 TIMEOUT_S = 900.0
 
@@ -62,6 +68,46 @@ def announced_ports(proc: subprocess.Popen) -> tuple[str, str] | None:
     return None
 
 
+class PacedReplies:
+    """SIMULATION ONLY. Bound the reply rate without delaying reads of operator commands."""
+
+    BURST = 120
+    INTERVAL = 0.010
+
+    def __init__(self) -> None:
+        self.partial = bytearray()
+        self.pending = bytearray()
+        self.next_send = 0.0
+        self.lose_end = False
+        self.lost = 0
+        self.sent = 0
+
+    def feed(self, data: bytes) -> None:
+        # Keep original encoded bytes, including malformed packets. Only whole,
+        # CRC-valid draft 0.20 SNAPSHOT_END frames are eligible for removal.
+        self.partial.extend(data)
+        while 0 in self.partial:
+            end = self.partial.index(0) + 1
+            packet = bytes(self.partial[:end])
+            del self.partial[:end]
+            if self.lose_end and any(kind == 0x8004 and version == (0, 20) and len(payload) == 24
+                                     for kind, payload, version in FrameTap().feed(packet)):
+                self.lost += 1
+            else:
+                self.pending.extend(packet)
+        if len(self.partial) > 1039:  # FURNACE_WIRE_MAX_ENCODED
+            raise OSError("unterminated controller frame in paced test")
+
+    def take(self, now: float) -> bytes:
+        if not self.pending or now < self.next_send:
+            return b""
+        chunk = bytes(self.pending[:self.BURST])
+        del self.pending[:len(chunk)]
+        self.next_send = now + self.INTERVAL
+        self.sent += len(chunk)
+        return chunk
+
+
 class Relay:
     """Copies the link's bytes between the controller and the HMI, or drops them while held.
 
@@ -78,6 +124,7 @@ class Relay:
         tty.setraw(self._control_slave)
         self.hmi_port = os.ttyname(self._hmi_slave)
         self.control_port = os.ttyname(self._control_slave)
+        self.paced: PacedReplies | None = None
         self.held = False
         self.dropped = 0
         self.error: str | None = None
@@ -97,12 +144,28 @@ class Relay:
         while b"\n" in self._line:
             line, self._line = self._line.split(b"\n", 1)
             word = line.strip().decode(errors="replace")
-            if word in ("hold", "release"):
-                self.held = word == "hold"
-                print(f"relay: {word}", flush=True)
-                os.write(self.control_master, b"ok\n")
+            p = self.paced
+            if word == "pace" and p is None and not self.held:
+                self.paced = PacedReplies()
+            elif word == "lose-end" and p is not None and not p.lose_end:
+                p.lose_end = True
+            elif (word in ("check-loss", "recover") and p is not None and p.lose_end and
+                  p.lost >= (2 if word == "recover" else 1)):
+                print(f"relay: suppressed {p.lost} snapshot endings after {p.sent} paced bytes", flush=True)
+                if word == "recover":
+                    p.lose_end = False
+            elif word == "release":
+                self.held = False
+                if p is not None:
+                    self._write_all(self.hmi_master, bytes(p.pending + p.partial))
+                    self.paced = None
+            elif word == "hold" and p is None:
+                self.held = True
             else:
                 os.write(self.control_master, b"refused\n")
+                continue
+            print(f"relay: {word}", flush=True)
+            os.write(self.control_master, b"ok\n")
 
     def _write_all(self, fd: int, data: bytes) -> None:
         """Every byte, in order, or an error recorded: a full pseudo-terminal is waited for."""
@@ -124,8 +187,18 @@ class Relay:
             os.set_blocking(fd, False)
         try:
             while not self.stopping:
-                ready, _, _ = select.select(
-                    [self.controller, self.hmi_master, self.control_master], [], [], 0.1)
+                readers = [self.control_master, self.hmi_master]
+                timeout = 0.1
+                p = self.paced
+                if p is not None:
+                    self._write_all(self.hmi_master, p.take(time.monotonic()))
+                # Backpressure stays in the PTY. Never accumulate an unbounded
+                # Python queue or sleep through a command in the other direction.
+                if p is not None and p.pending:
+                    timeout = max(0.0, p.next_send - time.monotonic())
+                else:
+                    readers.append(self.controller)
+                ready, _, _ = select.select(readers, [], [], timeout)
                 for fd in ready:
                     try:
                         data = os.read(fd, 4096)
@@ -137,6 +210,8 @@ class Relay:
                         self._control(data)
                     elif self.held:
                         self.dropped += len(data)
+                    elif fd == self.controller and self.paced is not None:
+                        self.paced.feed(data)
                     else:
                         self._write_all(pairs[fd], data)
         except OSError as error:

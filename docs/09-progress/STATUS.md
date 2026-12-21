@@ -1,5 +1,23 @@
 # Project status
 
+## WI-H07 · Constrained fault refresh and Stop · 2026-12-21
+
+### Execution plan
+
+SIMULATION ONLY. TEST-003, TEST-006, REQ-NFR-002, REQ-FUN-027, ADR-0001 and ADR-0009. Exercise the existing Manual quality cover and repeat workflow over a paced reply path. Lose snapshot endings, require stale data and retry, check a matching Stop result and cooling before restoring delivery, then require a fresh list. Test harness only. No UI, codec, permissions or production timing changes. Revert the relay and test together to remove this fixture.
+
+### Outcome and reproduction
+
+test/h07-link above #59, firmware c7bdd8c (#131). The new test first failed on the unsupported pace command with the other 11 workflows passing. tools/controller_workflow_check.py now paces replies in chunks up to 120 bytes at least 10 ms apart. This synthetic ceiling leaves the HMI command direction unpaced. The host uses controller_link_demo.FrameTap to suppress complete CRC-valid 0.20 SNAPSHOT_END packets. Pacing continues during recovery. No production code, protocol or screens changed.
+
+- tests/zephyr/operator_workflows/src/main.c shares the three LAG clear and recurrence checks with test_4b. test_4c_stop_during_fault_refresh_loss checks the retained active entry while outdated, a new snapshot request, fresh local Stop feedback, matching acceptance and stopped cooling with heating request clear. Only then allow endings again and require a subsequent completed list with no active LAG. See docs/06-testing/TRACEABILITY.md.
+- Run python3 -m unittest tools.tests.test_controller_workflow_check under WSL. All three tests passed, including every split point through a mixed stream, pacing without catch-up and bounded input.
+- Build controller tests/sim/link_pty and HMI tests/zephyr/operator_workflows for native_sim with the pinned LVGL module. Run python3 tools/controller_workflow_check.py --suite operator --controller <controller>/zephyr/zephyr.exe --workflows <operator>/zephyr/zephyr.exe. Results are GUI observations under a host schedule. Physical UART timing, independent protection and qualified Stop review remain open.
+
+### Results
+
+Three fresh paired processes each passed 12/12 operator workflows. Each dropped two endings, observed matching Stop acceptance at 60 ms and cooling by 400 ms, and recovered on snapshot request 109 after incomplete 105 and 106. Client suite 14/14, no skips. Both sync_controller_wire.py checks passed. WSL unittest discovery passed 59/62 with three Windows launcher failures. Windows discovery passed 58 with four skips. The three relay tests ran on WSL. git diff --check passed. No target timing claim, new board blocker or qualified review. Keep other priority traffic and physical validation open.
+
 ## WI-H14 · Independent drafts from history · 2026-12-21
 
 ### Execution plan
